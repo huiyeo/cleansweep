@@ -63,5 +63,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: installers/*
+          files: |
+            installers/nsis/*.exe
+            installers/msi/*.msi
           generate_release_notes: true
