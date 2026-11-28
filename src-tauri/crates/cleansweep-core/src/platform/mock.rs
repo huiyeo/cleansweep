@@ -1,5 +1,3 @@
-#![cfg(not(windows))]
-
 use crate::error::{CleanSweepError, Result};
 use crate::models::{
     AppSource, InstalledApp, LeftoverItem, LeftoverKind, RiskLevel, StartupItem, StartupSource,
@@ -12,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use uuid::Uuid;
 
-/// Realistic Windows environment simulator used on Linux/macOS for development and automated tests.
+/// Realistic Windows environment simulator for development and deterministic automated tests.
 pub struct MockBackend {
     apps: Mutex<Vec<InstalledApp>>,
     startup: Mutex<Vec<StartupItem>>,

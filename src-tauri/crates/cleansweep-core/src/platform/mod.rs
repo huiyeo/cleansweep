@@ -6,7 +6,8 @@ use crate::models::{
 #[cfg(windows)]
 pub mod windows;
 
-#[cfg(not(windows))]
+// Simulation backend is available on every platform so automated tests exercise
+// engine logic deterministically instead of mutating the host machine.
 pub mod mock;
 
 /// Platform abstraction for Windows native operations and cross-platform mock testing.

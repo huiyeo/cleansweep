@@ -317,11 +317,15 @@ impl Default for CleanSweepEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::mock::MockBackend;
 
+    /// Engine backed by the deterministic simulation backend: unit tests must not
+    /// depend on (or mutate) whatever happens to be installed on the host machine.
     fn test_engine() -> (CleanSweepEngine, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let store = TrackerStore::new(dir.path().join("tracked.json"));
-        let engine = CleanSweepEngine::with_backend_and_store(create_default_backend(), store);
+        let engine =
+            CleanSweepEngine::with_backend_and_store(Box::new(MockBackend::new()), store);
         (engine, dir)
     }
 
@@ -334,6 +338,7 @@ mod tests {
         let target = apps[0].clone();
         let res = engine.uninstall_app(&target.id, true).unwrap();
         assert!(res.success);
+        assert!(engine.list_installed_apps().unwrap().len() < apps.len());
 
         let leftovers = engine.scan_leftovers(&target).unwrap();
         assert!(!leftovers.is_empty());
@@ -341,6 +346,7 @@ mod tests {
         let report = engine.clean_leftovers(&leftovers);
         assert_eq!(report.removed_count, leftovers.len());
         assert!(report.failures.is_empty());
+        assert!(report.freed_bytes > 0);
     }
 
     #[test]
@@ -375,11 +381,16 @@ mod tests {
 
         let record = engine.finish_tracking_session().unwrap();
         assert!(!record.created_files.is_empty());
+        assert!(!record.created_directories.is_empty());
         assert!(!record.created_registry_keys.is_empty());
+        assert!(record.total_size_bytes > 0);
         assert!(engine.get_active_tracking_session().is_none());
 
+        let expected = record.created_files.len()
+            + record.created_directories.len()
+            + record.created_registry_keys.len();
         let report = engine.rollback_tracked_install(&record.id).unwrap();
-        assert!(report.removed_count >= 3);
+        assert_eq!(report.removed_count, expected);
         assert!(report.failures.is_empty());
         assert!(engine.list_tracked_installs().unwrap().is_empty());
     }
