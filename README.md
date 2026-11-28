@@ -6,7 +6,7 @@
 
 https://github.com/user-attachments/assets/ccffb805-0608-4333-8e2c-b366e17a9f32
 
-> 48 秒安检 X 光风格宣传片：展示标准卸载残留透视、safety.rs 系统核心安全护栏、StartupApproved 无损启动项管理以及 3D CT 快照对比一键回滚。
+> 48 秒安检 X 光风格宣传片：展示标准卸载残留透视、`safety.rs` 系统核心安全护栏、`StartupApproved` 无损启动项管理以及 3D CT 快照对比一键回滚。
 
 ## 核心功能
 
