@@ -60,7 +60,7 @@ impl WindowsBackend {
                 continue;
             };
 
-            let name: String = match entry.get_value("DisplayName") {
+            let name: String = match entry.get_value::<String, _>("DisplayName") {
                 Ok(v) if !v.trim().is_empty() => v,
                 _ => continue,
             };
