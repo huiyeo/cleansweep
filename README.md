@@ -2,6 +2,12 @@
 
 **CleanSweep** 是一款基于 **Rust + Tauri v2 + React** 打造的开源 Windows 应用程序卸载与系统清理工具，定位为 **Uninstall Tool** 的现代开源平替。
 
+## 宣传片预览
+
+https://github.com/user-attachments/assets/ccffb805-0608-4333-8e2c-b366e17a9f32
+
+> 48 秒安检 X 光风格宣传片：展示标准卸载残留透视、safety.rs 系统核心安全护栏、StartupApproved 无损启动项管理以及 3D CT 快照对比一键回滚。
+
 ## 核心功能
 
 1. **高速应用卸载器 (Uninstaller)**
