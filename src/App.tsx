@@ -347,13 +347,13 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
 
   const handleCleanLeftovers = async (selected: LeftoverItem[]) => {
     if (!leftoverTarget) return;
-    setLeftoverTarget({ ...leftoverTarget, cleaning: true });
+    setLeftoverTarget((curr) => (curr ? { ...curr, cleaning: true } : null));
     try {
       const report = await api.cleanLeftovers(selected);
-      setLeftoverTarget({ ...leftoverTarget, cleaning: false, report });
+      setLeftoverTarget((curr) => (curr ? { ...curr, cleaning: false, report } : null));
       await refreshAll();
     } catch (err) {
-      setLeftoverTarget({ ...leftoverTarget, cleaning: false });
+      setLeftoverTarget((curr) => (curr ? { ...curr, cleaning: false } : null));
       notify(`清理失败: ${String(err)}`, "error");
     }
   };
@@ -623,7 +623,9 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
           cleaning={leftoverTarget.cleaning}
           report={leftoverTarget.report}
           onClean={handleCleanLeftovers}
-          onClose={() => setLeftoverTarget(null)}
+          onClose={() => {
+            setLeftoverTarget((curr) => (curr?.cleaning ? curr : null));
+          }}
         />
       )}
 
