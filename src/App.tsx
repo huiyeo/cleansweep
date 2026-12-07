@@ -22,9 +22,15 @@ import { UninstallerView } from "./components/UninstallerView";
 import { StartupView } from "./components/StartupView";
 import { TrackerView } from "./components/TrackerView";
 import { LeftoverModal } from "./components/LeftoverModal";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 
 export const THEME_STORAGE_KEY = "cleansweep.theme";
 export const COMPLETION_GATE_POLL_INTERVAL_MS = 2000;
+
+type PendingConfirmAction =
+  | { kind: "force_remove"; app: InstalledApp }
+  | { kind: "delete_startup"; item: StartupItem }
+  | { kind: "rollback_tracked"; record: TrackedInstallation };
 
 function hydrateUninstallSession(
   session: ActiveUninstallSession | null,
@@ -93,6 +99,8 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
   const [trackedRecords, setTrackedRecords] = useState<TrackedInstallation[]>([]);
   const [uninstallSession, setUninstallSession] = useState<UninstallSessionUiState | null>(null);
   const [uninstallActionBusy, setUninstallActionBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -453,6 +461,66 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
     }
   };
 
+  const requestForceRemove = (app: InstalledApp) => {
+    setPendingConfirm({ kind: "force_remove", app });
+  };
+
+  const requestDeleteStartup = (item: StartupItem) => {
+    setPendingConfirm({ kind: "delete_startup", item });
+  };
+
+  const requestRollbackTracked = (record: TrackedInstallation) => {
+    setPendingConfirm({ kind: "rollback_tracked", record });
+  };
+
+  const handleConfirmDestructiveAction = async () => {
+    if (!pendingConfirm || confirmBusy) return;
+    const action = pendingConfirm;
+    setConfirmBusy(true);
+    try {
+      if (action.kind === "force_remove") {
+        await handleForceRemove(action.app);
+      } else if (action.kind === "delete_startup") {
+        await handleDeleteStartup(action.item);
+      } else {
+        await handleRollbackTracked(action.record);
+      }
+    } finally {
+      setConfirmBusy(false);
+      setPendingConfirm(null);
+    }
+  };
+
+  const confirmDialogConfig = pendingConfirm
+    ? pendingConfirm.kind === "force_remove"
+      ? {
+          title: `确认强制移除 ${pendingConfirm.app.name}`,
+          description:
+            "强制移除将跳过该应用的原生卸载程序，直接扫描其残留文件与注册表项供您清理。建议仅在原生卸载程序缺失或损坏时使用。",
+          details: [
+            pendingConfirm.app.installLocation
+              ? `安装目录：${pendingConfirm.app.installLocation}`
+              : `注册表键：${pendingConfirm.app.registryKey}`,
+          ],
+          confirmLabel: "确认强制移除",
+        }
+      : pendingConfirm.kind === "delete_startup"
+      ? {
+          title: `确认删除启动项`,
+          description: `确定要永久删除开机启动项“${pendingConfirm.item.name}”吗？删除后无法通过开关恢复（若仅需暂时禁用，请使用左侧开关）。`,
+          details: [pendingConfirm.item.location, pendingConfirm.item.command],
+          confirmLabel: "确认删除",
+        }
+      : {
+          title: `确认回滚卸载 ${pendingConfirm.record.appName}`,
+          description: `此操作将按安装快照永久删除记录的 ${pendingConfirm.record.createdFiles.length} 个文件、${pendingConfirm.record.createdDirectories.length} 个目录与 ${pendingConfirm.record.createdRegistryKeys.length} 个注册表项，且不可撤销。`,
+          details: pendingConfirm.record.installerPath
+            ? [`安装包：${pendingConfirm.record.installerPath}`]
+            : [],
+          confirmLabel: "确认回滚卸载",
+        }
+    : null;
+
   return (
     <div className="app-shell">
       <Sidebar
@@ -469,13 +537,15 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
             apps={apps}
             filter={appFilter}
             loading={loading}
+            theme={theme}
             uninstallSession={uninstallSession}
             uninstallActionBusy={uninstallActionBusy}
             onRefresh={refreshAll}
+            onToggleTheme={toggleTheme}
             onUninstall={handleUninstall}
             onConfirmUninstallComplete={handleConfirmUninstallComplete}
             onCancelUninstallSession={handleCancelUninstallSession}
-            onForceRemove={handleForceRemove}
+            onForceRemove={requestForceRemove}
             onScanLeftovers={handleScanLeftovers}
             onOpenPath={handleOpenPath}
             onOpenRegistryKey={handleOpenRegistryKey}
@@ -488,7 +558,7 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
             loading={loading}
             onRefresh={refreshAll}
             onToggle={handleToggleStartup}
-            onDelete={handleDeleteStartup}
+            onDelete={requestDeleteStartup}
           />
         )}
 
@@ -500,7 +570,7 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
             onStartTracking={handleStartTracking}
             onFinishTracking={handleFinishTracking}
             onCancelTracking={handleCancelTracking}
-            onRollback={handleRollbackTracked}
+            onRollback={requestRollbackTracked}
             onDeleteRecord={handleDeleteTrackedRecord}
           />
         )}
@@ -516,17 +586,35 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span>MIT Open Source</span>
-          <button
-            id="btn-toggle-theme"
-            className="btn btn-sm"
-            style={{ padding: "2px 8px", height: 22 }}
-            onClick={toggleTheme}
-          >
-            {theme === "light" ? <Moon size={12} /> : <Sun size={12} />}
-            <span>{theme === "light" ? "深色" : "浅色"}</span>
-          </button>
+          {activeTab !== "uninstaller" && (
+            <button
+              id="btn-toggle-theme"
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: "2px 8px", height: 22 }}
+              onClick={toggleTheme}
+            >
+              {theme === "light" ? <Moon size={12} /> : <Sun size={12} />}
+              <span>{theme === "light" ? "深色" : "浅色"}</span>
+            </button>
+          )}
         </div>
       </footer>
+
+      {confirmDialogConfig && (
+        <ConfirmDialog
+          title={confirmDialogConfig.title}
+          description={confirmDialogConfig.description}
+          details={confirmDialogConfig.details}
+          confirmLabel={confirmDialogConfig.confirmLabel}
+          danger
+          busy={confirmBusy}
+          onConfirm={handleConfirmDestructiveAction}
+          onCancel={() => {
+            if (!confirmBusy) setPendingConfirm(null);
+          }}
+        />
+      )}
 
       {leftoverTarget && (
         <LeftoverModal

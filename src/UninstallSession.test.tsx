@@ -53,13 +53,11 @@ describe("Uninstall Session waiting UI, Completion Gate polling & missing-comman
     await screen.findByRole("heading", { name: "Microsoft Visual Studio Code (User)" });
 
     const inspectorStandardBtn = screen.getByRole("button", { name: /标准卸载/ });
-    const toolbarStandardBtn = screen.getByRole("button", { name: /^卸载$/ });
-    const toolbarQuietBtn = screen.getByRole("button", { name: /静默卸载/ });
+    const quietBtn = screen.getByRole("button", { name: /静默卸载/ });
     const forceRemoveBtn = screen.getByRole("button", { name: /强制移除/ });
 
     expect(inspectorStandardBtn).toBeDisabled();
-    expect(toolbarStandardBtn).toBeDisabled();
-    expect(toolbarQuietBtn).toBeDisabled();
+    expect(quietBtn).toBeDisabled();
     expect(forceRemoveBtn).toBeDisabled();
     expect(inspectorStandardBtn.getAttribute("title")).toMatch(/7-Zip 24\.09 \(x64\)/);
     expect(screen.getByTestId("session-lock-hint")).toHaveTextContent(/7-Zip 24\.09 \(x64\)/);
@@ -262,13 +260,10 @@ describe("Uninstall Session waiting UI, Completion Gate polling & missing-comman
     await screen.findByRole("heading", { name: "BrokenApp Legacy" });
 
     const inspectorStandardBtn = screen.getByRole("button", { name: /标准卸载/ });
-    const toolbarStandardBtn = screen.getByRole("button", { name: /^卸载$/ });
     const forceRemoveBtn = screen.getByRole("button", { name: /强制移除/ });
 
     expect(inspectorStandardBtn).toBeDisabled();
-    expect(toolbarStandardBtn).toBeDisabled();
     expect(inspectorStandardBtn.getAttribute("title")).toMatch(/卸载命令|强制移除/);
-    expect(toolbarStandardBtn.getAttribute("title")).toMatch(/卸载命令|强制移除/);
     expect(screen.getByTestId("missing-uninstall-guidance")).toHaveTextContent(/强制移除/);
     expect(forceRemoveBtn).not.toBeDisabled();
   });
