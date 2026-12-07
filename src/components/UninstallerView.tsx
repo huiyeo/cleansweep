@@ -60,7 +60,7 @@ function hasStandardUninstallCommand(app: InstalledApp | null): boolean {
   return app.source === "windows_store" || Boolean(app.uninstallString?.trim());
 }
 
-function hasQuietUninstallCommand(app: InstalledApp | null): boolean {
+function hasSilentUninstallCommand(app: InstalledApp | null): boolean {
   if (!app) return false;
   return app.source === "windows_store" || Boolean(app.quietUninstallString?.trim());
 }
@@ -130,15 +130,15 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
     ? `当前正在卸载 ${uninstallSession.app.name}，请等待完成或取消后再试`
     : undefined;
   const canStandardUninstall = hasStandardUninstallCommand(selectedApp);
-  const canQuietUninstall = hasQuietUninstallCommand(selectedApp);
+  const canSilentUninstall = hasSilentUninstallCommand(selectedApp);
   const standardUninstallTooltip = sessionLocked
     ? sessionLockHint
     : !canStandardUninstall
     ? "该应用未提供原生卸载命令，请使用“强制移除”清理"
     : undefined;
-  const quietUninstallTooltip = sessionLocked
+  const silentUninstallTooltip = sessionLocked
     ? sessionLockHint
-    : !canQuietUninstall
+    : !canSilentUninstall
     ? "该应用未提供静默卸载命令"
     : "使用静默参数自动卸载";
 
@@ -410,8 +410,8 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
                 <button
                   type="button"
                   className="btn"
-                  disabled={sessionLocked || !canQuietUninstall}
-                  title={quietUninstallTooltip}
+                  disabled={sessionLocked || !canSilentUninstall}
+                  title={silentUninstallTooltip}
                   onClick={() => onUninstall(selectedApp, true)}
                 >
                   <Zap size={14} />

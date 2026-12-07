@@ -1153,7 +1153,6 @@ select:focus-visible {
   gap: 8px;
 }
 
-/* Inline Uninstall Session Banner */
 .uninstall-session-banner {
   display: flex;
   align-items: center;
@@ -1215,7 +1214,6 @@ select:focus-visible {
   flex-shrink: 0;
 }
 
-/* Inspector Notices */
 .inspector-notice {
   display: flex;
   align-items: flex-start;

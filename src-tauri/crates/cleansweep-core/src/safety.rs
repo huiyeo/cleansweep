@@ -573,8 +573,6 @@ mod tests {
 
     #[test]
     fn formats_windows_command_line_and_args_with_quoting_rules() {
-        // Guards CreateProcessW / ShellExecuteExW argument fidelity for paths with spaces,
-        // embedded quotes, and trailing backslashes (Microsoft CommandLineToArgvW rules).
         assert_eq!(
             format_windows_command_line(
                 r"C:\Program Files\Acme App\unins000.exe",
@@ -597,7 +595,6 @@ mod tests {
 
     #[test]
     fn escapes_powershell_single_quoted_strings() {
-        // Prevents PowerShell single-quoted string breakout when querying UWP packages.
         assert_eq!(
             escape_powershell_single_quoted("Contoso.App_1.0_x64__abc"),
             "Contoso.App_1.0_x64__abc"

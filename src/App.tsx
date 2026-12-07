@@ -32,6 +32,17 @@ type PendingConfirmAction =
   | { kind: "delete_startup"; item: StartupItem }
   | { kind: "rollback_tracked"; record: TrackedInstallation };
 
+async function pollAppInstalled(
+  api: BackendApi,
+  appId: string
+): Promise<boolean | null> {
+  try {
+    return await api.checkAppInstalled(appId);
+  } catch {
+    return null;
+  }
+}
+
 function hydrateUninstallSession(
   session: ActiveUninstallSession | null,
   appList: InstalledApp[]
@@ -211,17 +222,17 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
       if (cancelled || inFlight) return;
       inFlight = true;
       try {
-        const stillInstalled = await api.checkAppInstalled(targetApp.id);
-        if (cancelled) return;
-        if (!stillInstalled) {
-          cancelled = true;
-          window.clearInterval(intervalId);
-          setUninstallSession(null);
-          notify(`已确认 ${targetApp.name} 卸载完成，正在扫描残留项`, "success");
+        const stillInstalled = await pollAppInstalled(api, targetApp.id);
+        if (cancelled || stillInstalled !== false) return;
+        cancelled = true;
+        window.clearInterval(intervalId);
+        setUninstallSession(null);
+        notify(`已确认 ${targetApp.name} 卸载完成，正在扫描残留项`, "success");
+        try {
           await openLeftoverScanForApp(targetApp);
+        } catch (err) {
+          notify(`扫描残留失败: ${String(err)}`, "error");
         }
-      } catch {
-        // Keep polling on transient presence check errors; user can still confirm or cancel manually.
       } finally {
         inFlight = false;
       }

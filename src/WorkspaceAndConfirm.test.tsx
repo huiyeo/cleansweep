@@ -20,16 +20,14 @@ const sampleTrackedRecord: TrackedInstallation = {
 };
 
 describe("Uninstaller toolbar/inspector consolidation, sort indicators & destructive confirmations (#7)", () => {
-  // Guardrail: top toolbar must stay scoped to list/global controls with no duplicated
-  // single-app actions, while the inspector owns the complete primary/secondary/danger hierarchy.
   it("consolidates toolbar to list/global controls and makes inspector the single action center", async () => {
     const user = userEvent.setup();
-    const appWithoutQuiet: InstalledApp = {
+    const appWithoutSilent: InstalledApp = {
       ...defaultTestApps[1],
       quietUninstallString: null,
     };
     const api = createFakeBackend({
-      apps: [defaultTestApps[0], appWithoutQuiet],
+      apps: [defaultTestApps[0], appWithoutSilent],
     });
 
     render(<App api={api} />);
@@ -41,32 +39,27 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     expect(within(toolbar).getByRole("button", { name: /刷新/ })).toBeInTheDocument();
     expect(within(toolbar).getByRole("button", { name: /深色|浅色/ })).toBeInTheDocument();
 
-    // Duplicated single-app action buttons must not appear in the top toolbar.
     expect(within(toolbar).queryByRole("button", { name: /卸载/ })).not.toBeInTheDocument();
     expect(within(toolbar).queryByRole("button", { name: /静默卸载/ })).not.toBeInTheDocument();
     expect(within(toolbar).queryByRole("button", { name: /扫描残留/ })).not.toBeInTheDocument();
 
-    // Inspector is the single action center with primary/secondary/danger hierarchy.
     const inspector = screen.getByTestId("app-inspector");
     const primaryStandardBtn = within(inspector).getByRole("button", { name: /标准卸载/ });
-    const secondaryQuietBtn = within(inspector).getByRole("button", { name: /静默卸载/ });
+    const secondarySilentBtn = within(inspector).getByRole("button", { name: /静默卸载/ });
     const secondaryScanBtn = within(inspector).getByRole("button", { name: /扫描残留/ });
     const dangerSection = within(inspector).getByTestId("inspector-danger-zone");
     const forceRemoveBtn = within(dangerSection).getByRole("button", { name: /强制移除/ });
 
     expect(primaryStandardBtn).toHaveClass("btn-primary");
-    expect(secondaryQuietBtn).not.toBeDisabled();
+    expect(secondarySilentBtn).not.toBeDisabled();
     expect(secondaryScanBtn).not.toBeDisabled();
     expect(forceRemoveBtn).not.toBeDisabled();
 
-    // Selecting an app without quietUninstallString disables Silent Uninstall in the inspector.
     await user.click(screen.getByText("Microsoft Visual Studio Code (User)"));
     await screen.findByRole("heading", { name: "Microsoft Visual Studio Code (User)" });
     expect(within(inspector).getByRole("button", { name: /静默卸载/ })).toBeDisabled();
   });
 
-  // Guardrail: every sortable column in the applications table must expose clear
-  // ascending/descending sort indicators and re-order rows when clicked.
   it("displays ascending and descending sort direction indicators across all sortable columns", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend();
@@ -80,7 +73,6 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     const sizeHeader = screen.getByRole("columnheader", { name: /大小/ });
     const dateHeader = screen.getByRole("columnheader", { name: /安装日期/ });
 
-    // Default sort is by name ascending; all sortable columns expose sort indicators.
     expect(nameHeader).toHaveAttribute("aria-sort", "ascending");
     expect(within(nameHeader).getByTestId("sort-indicator-name")).toHaveAttribute(
       "data-direction",
@@ -103,7 +95,6 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     );
     expect(versionHeader).not.toHaveAttribute("aria-sort");
 
-    // Clicking name again toggles to descending.
     await user.click(within(nameHeader).getByRole("button"));
     expect(nameHeader).toHaveAttribute("aria-sort", "descending");
     expect(within(nameHeader).getByTestId("sort-indicator-name")).toHaveAttribute(
@@ -111,14 +102,12 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
       "desc"
     );
 
-    // Clicking publisher sorts ascending, then descending.
     await user.click(within(publisherHeader).getByRole("button"));
     expect(publisherHeader).toHaveAttribute("aria-sort", "ascending");
     expect(nameHeader).toHaveAttribute("aria-sort", "none");
     await user.click(within(publisherHeader).getByRole("button"));
     expect(publisherHeader).toHaveAttribute("aria-sort", "descending");
 
-    // Clicking size sorts descending first (largest first), then ascending.
     await user.click(within(sizeHeader).getByRole("button"));
     expect(sizeHeader).toHaveAttribute("aria-sort", "descending");
     expect(within(sizeHeader).getByTestId("sort-indicator-estimatedSizeKb")).toHaveAttribute(
@@ -128,7 +117,6 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     await user.click(within(sizeHeader).getByRole("button"));
     expect(sizeHeader).toHaveAttribute("aria-sort", "ascending");
 
-    // Clicking install date sorts descending first (newest first), then ascending.
     await user.click(within(dateHeader).getByRole("button"));
     expect(dateHeader).toHaveAttribute("aria-sort", "descending");
     expect(within(dateHeader).getByTestId("sort-indicator-installDate")).toHaveAttribute(
@@ -139,16 +127,13 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     expect(dateHeader).toHaveAttribute("aria-sort", "ascending");
   });
 
-  // Guardrail: Force Remove is destructive and must require explicit confirmation before
-  // invoking the backend, and surface backend failures as error toasts.
-  it("requires confirmation before Force Remove and handles cancel, confirm, and failure paths", async () => {
+  it("cancels Force Remove without calling backend when confirmation is dismissed", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend();
 
-    const { unmount } = render(<App api={api} />);
+    render(<App api={api} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
 
-    // Cancel path must not execute forceRemoveApp.
     await user.click(screen.getByRole("button", { name: /强制移除/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("7-Zip 24.09 (x64)");
@@ -156,17 +141,25 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     await user.click(within(dialog).getByRole("button", { name: /^取消$/ }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(api.forceRemoveApp).not.toHaveBeenCalled();
+  });
 
-    // Confirm path executes forceRemoveApp and opens Leftover Scan.
+  it("executes Force Remove and opens Leftover Scan after confirmation", async () => {
+    const user = userEvent.setup();
+    const api = createFakeBackend();
+
+    render(<App api={api} />);
+    await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
+
     await user.click(screen.getByRole("button", { name: /强制移除/ }));
     const confirmDialog = await screen.findByRole("alertdialog");
     await user.click(within(confirmDialog).getByRole("button", { name: /确认强制移除/ }));
 
     expect(api.forceRemoveApp).toHaveBeenCalledWith(defaultTestApps[0].id);
     expect(await screen.findByText(/残留深度扫描向导/)).toBeInTheDocument();
-    unmount();
+  });
 
-    // Failure path surfaces an error toast instead of an unhandled rejection.
+  it("surfaces an error toast when Force Remove fails", async () => {
+    const user = userEvent.setup();
     const failingApi = createFakeBackend({
       overrides: {
         forceRemoveApp: vi.fn(async () => {
@@ -174,6 +167,7 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
         }),
       },
     });
+
     render(<App api={failingApi} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
 
@@ -186,19 +180,15 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     expect(errorToast).toHaveTextContent(/强制移除失败.*Access denied/);
   });
 
-  // Guardrail: deleting a startup item is irreversible and must require confirmation
-  // before invoking deleteStartupItem, with clear error notification on failure.
-  it("requires confirmation before deleting a startup item and handles cancel, confirm, and failure paths", async () => {
+  it("cancels startup item deletion without calling backend when confirmation is dismissed", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend();
 
-    const { unmount } = render(<App api={api} />);
+    render(<App api={api} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
-
     await user.click(screen.getByRole("button", { name: /启动项管理/ }));
     expect(await screen.findByText("Discord")).toBeInTheDocument();
 
-    // Cancel path.
     await user.click(screen.getByRole("button", { name: /^删除$/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Discord");
@@ -206,8 +196,17 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     await user.click(within(dialog).getByRole("button", { name: /^取消$/ }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(api.deleteStartupItem).not.toHaveBeenCalled();
+  });
 
-    // Confirm path.
+  it("deletes a startup item after confirmation", async () => {
+    const user = userEvent.setup();
+    const api = createFakeBackend();
+
+    render(<App api={api} />);
+    await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
+    await user.click(screen.getByRole("button", { name: /启动项管理/ }));
+    await screen.findByText("Discord");
+
     await user.click(screen.getByRole("button", { name: /^删除$/ }));
     const confirmDialog = await screen.findByRole("alertdialog");
     await user.click(within(confirmDialog).getByRole("button", { name: /确认删除/ }));
@@ -216,9 +215,10 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
       expect(api.deleteStartupItem).toHaveBeenCalledWith("reg::HKCU::Run::Discord");
     });
     expect(screen.queryByText("Discord")).not.toBeInTheDocument();
-    unmount();
+  });
 
-    // Failure path.
+  it("surfaces an error toast when startup item deletion fails", async () => {
+    const user = userEvent.setup();
     const failingApi = createFakeBackend({
       overrides: {
         deleteStartupItem: vi.fn(async () => {
@@ -226,6 +226,7 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
         }),
       },
     });
+
     render(<App api={failingApi} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
     await user.click(screen.getByRole("button", { name: /启动项管理/ }));
@@ -240,21 +241,17 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     expect(errorToast).toHaveTextContent(/删除.*Registry key locked/);
   });
 
-  // Guardrail: rolling back a tracked installation deletes files and registry keys, so it
-  // must require confirmation before executing and report backend errors cleanly.
-  it("requires confirmation before rolling back a tracked install and handles cancel, confirm, and failure paths", async () => {
+  it("cancels tracked installation rollback without calling backend when confirmation is dismissed", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend({
       trackedInstalls: [sampleTrackedRecord],
     });
 
-    const { unmount } = render(<App api={api} />);
+    render(<App api={api} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
-
     await user.click(screen.getByRole("button", { name: /安装跟踪器/ }));
     expect(await screen.findByText("OBS Studio")).toBeInTheDocument();
 
-    // Cancel path.
     await user.click(screen.getByRole("button", { name: /彻底回滚卸载/ }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("OBS Studio");
@@ -262,8 +259,19 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
     await user.click(within(dialog).getByRole("button", { name: /^取消$/ }));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(api.rollbackTrackedInstall).not.toHaveBeenCalled();
+  });
 
-    // Confirm path.
+  it("rolls back a tracked installation after confirmation", async () => {
+    const user = userEvent.setup();
+    const api = createFakeBackend({
+      trackedInstalls: [sampleTrackedRecord],
+    });
+
+    render(<App api={api} />);
+    await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
+    await user.click(screen.getByRole("button", { name: /安装跟踪器/ }));
+    await screen.findByText("OBS Studio");
+
     await user.click(screen.getByRole("button", { name: /彻底回滚卸载/ }));
     const confirmDialog = await screen.findByRole("alertdialog");
     await user.click(within(confirmDialog).getByRole("button", { name: /确认回滚卸载/ }));
@@ -272,9 +280,10 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
       expect(api.rollbackTrackedInstall).toHaveBeenCalledWith("tracked-obs-1");
     });
     expect(screen.queryByText("OBS Studio")).not.toBeInTheDocument();
-    unmount();
+  });
 
-    // Failure path.
+  it("surfaces an error toast when tracked installation rollback fails", async () => {
+    const user = userEvent.setup();
     const failingApi = createFakeBackend({
       trackedInstalls: [sampleTrackedRecord],
       overrides: {
@@ -283,6 +292,7 @@ describe("Uninstaller toolbar/inspector consolidation, sort indicators & destruc
         }),
       },
     });
+
     render(<App api={failingApi} />);
     await screen.findByRole("heading", { name: "7-Zip 24.09 (x64)" });
     await user.click(screen.getByRole("button", { name: /安装跟踪器/ }));

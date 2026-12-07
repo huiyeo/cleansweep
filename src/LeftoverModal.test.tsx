@@ -56,8 +56,6 @@ const richLeftovers: LeftoverItem[] = [
 ];
 
 describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup lock (#8)", () => {
-  // Guardrail: users must be able to toggle Select All, Recommended Only, and Deselect All
-  // without manually clicking every checkbox, and Clean must receive the exact selection.
   it("supports Select All, Recommended Only, and Deselect All bulk selection controls", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend({
@@ -72,12 +70,10 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     await user.click(screen.getByRole("button", { name: /扫描残留/ }));
     const dialog = await screen.findByRole("dialog", { name: /残留深度扫描向导/ });
 
-    // Initial selection matches selectedByDefault (3 of 5 items).
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
       /已选 3 \/ 5 项/
     );
 
-    // Select All checks all 5 items (including review-risk items).
     await user.click(within(dialog).getByRole("button", { name: /^全选$/ }));
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
       /已选 5 \/ 5 项/
@@ -86,14 +82,12 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
       expect(checkbox).toBeChecked();
     }
 
-    // Deselect All clears all selections and disables the clean action.
     await user.click(within(dialog).getByRole("button", { name: /^取消全选$/ }));
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
       /已选 0 \/ 5 项/
     );
     expect(within(dialog).getByRole("button", { name: /立即清理所选项/ })).toBeDisabled();
 
-    // Recommended Only re-selects safe + moderate items (3 of 5) while excluding review items.
     await user.click(within(dialog).getByRole("button", { name: /^仅选推荐项$/ }));
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
       /已选 3 \/ 5 项/
@@ -109,8 +103,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     expect(cleanedIds).toEqual(["fs-dir-safe", "fs-file-moderate", "reg-key-safe"]);
   });
 
-  // Guardrail: filtering by Filesystem or Registry must only narrow displayed rows while
-  // keeping users aware of the total selected count across all categories.
   it("filters displayed leftovers by All, Filesystem, and Registry while preserving total selected awareness", async () => {
     const user = userEvent.setup();
     const api = createFakeBackend({
@@ -132,7 +124,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     expect(allTab).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(5);
 
-    // Switch to Filesystem filter: 3 filesystem items visible, total selected still shows 3 / 5.
     await user.click(fsTab);
     expect(fsTab).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(3);
@@ -142,7 +133,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
       /已选 3 \/ 5 项/
     );
 
-    // Switch to Registry filter: 2 registry keys visible, toggling one updates total selected to 4 / 5.
     await user.click(regTab);
     expect(regTab).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(2);
@@ -154,7 +144,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
       /已选 4 \/ 5 项/
     );
 
-    // Switching back to All shows all 5 items with the updated selection preserved.
     await user.click(allTab);
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(5);
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
@@ -162,8 +151,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     );
   });
 
-  // Guardrail: if the modal remains mounted and receives a new set of leftover candidates,
-  // selection state must reset cleanly to the new candidates' defaults instead of keeping stale IDs.
   it("synchronizes selection state cleanly whenever leftover candidates update while open", async () => {
     const user = userEvent.setup();
     const nextCandidates: LeftoverItem[] = [
@@ -209,14 +196,12 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     render(<Harness />);
     const dialog = screen.getByRole("dialog", { name: /残留深度扫描向导/ });
 
-    // Mutate selection & filter before updating candidates.
     await user.click(within(dialog).getByRole("button", { name: /^全选$/ }));
     await user.click(within(dialog).getByRole("tab", { name: /注册表/ }));
     expect(within(dialog).getByTestId("leftover-selection-summary")).toHaveTextContent(
       /已选 5 \/ 5 项/
     );
 
-    // Push a new candidate list while modal stays open.
     await user.click(screen.getByRole("button", { name: "更新候选列表" }));
 
     expect(within(dialog).getByRole("tab", { name: /全部.*2/ })).toHaveAttribute(
@@ -232,8 +217,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     expect(checkboxes[1]).not.toBeChecked();
   });
 
-  // Guardrail: accidental dismissal via backdrop click, close button, cancel button, or Escape
-  // must be blocked while leftover cleanup is executing, then re-enabled once the report renders.
   it("blocks backdrop and close dismissal while cleanup is running and re-enables them after report", async () => {
     const user = userEvent.setup();
     let resolveCleanup!: (report: CleanupReport) => void;
@@ -255,11 +238,9 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     const dialog = await screen.findByRole("dialog", { name: /残留深度扫描向导/ });
     const backdrop = screen.getByTestId("leftover-modal-backdrop");
 
-    // Start cleanup.
     await user.click(within(dialog).getByRole("button", { name: /立即清理所选项/ }));
     expect(await within(dialog).findByRole("button", { name: /正在清理/ })).toBeDisabled();
 
-    // Backdrop click, close button, cancel button, and Escape must all be blocked while cleaning.
     expect(within(dialog).getByRole("button", { name: "关闭" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: /^取消$/ })).toBeDisabled();
 
@@ -267,7 +248,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog", { name: /残留深度扫描向导/ })).toBeInTheDocument();
 
-    // Resolve cleanup and verify the report appears and dismissal works again.
     resolveCleanup({
       removedCount: 2,
       freedBytes: 2560 * 1024,
@@ -277,7 +257,6 @@ describe("Leftover Scan modal bulk selection, category filtering, sync & cleanup
     expect(await within(dialog).findByText("清理完成")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "关闭" })).not.toBeDisabled();
 
-    // Backdrop click now closes the modal cleanly.
     await user.click(backdrop);
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /残留深度扫描向导/ })).not.toBeInTheDocument();

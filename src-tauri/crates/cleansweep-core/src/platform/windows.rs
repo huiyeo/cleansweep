@@ -34,8 +34,8 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::SystemServices::JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO;
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, GetExitCodeProcess, ResumeThread, WaitForSingleObject, CREATE_NO_WINDOW,
-    CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
 };
 use windows_sys::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
@@ -1017,6 +1017,9 @@ fn run_in_job_object(exe: &str, args: &[String]) -> Result<DirectLaunchOutcome> 
 
     if unsafe { ResumeThread(thread_handle.as_raw()) } == u32::MAX {
         let err = last_os_error();
+        unsafe {
+            TerminateProcess(process_handle.as_raw(), 1);
+        }
         return Err(CleanSweepError::CommandFailed(format!(
             "恢复卸载程序主线程失败 ({exe}): {err}"
         )));
@@ -1044,16 +1047,20 @@ fn run_in_job_object(exe: &str, args: &[String]) -> Result<DirectLaunchOutcome> 
         }
     }
 
+    let code = wait_for_process_exit_code(&process_handle, -1);
+    Ok(DirectLaunchOutcome::Exited(code))
+}
+
+fn wait_for_process_exit_code(process_handle: &OwnedHandle, fallback_code: i32) -> i32 {
     unsafe {
         WaitForSingleObject(process_handle.as_raw(), INFINITE);
     }
     let mut exit_code: u32 = 0;
-    let code = if unsafe { GetExitCodeProcess(process_handle.as_raw(), &mut exit_code) != 0 } {
+    if unsafe { GetExitCodeProcess(process_handle.as_raw(), &mut exit_code) != 0 } {
         exit_code as i32
     } else {
-        -1
-    };
-    Ok(DirectLaunchOutcome::Exited(code))
+        fallback_code
+    }
 }
 
 fn run_elevated_uninstaller(exe: &str, args: &[String]) -> Result<i32> {
@@ -1087,13 +1094,5 @@ fn run_elevated_uninstaller(exe: &str, args: &[String]) -> Result<i32> {
         return Ok(0);
     };
 
-    unsafe {
-        WaitForSingleObject(process_handle.as_raw(), INFINITE);
-    }
-    let mut exit_code: u32 = 0;
-    if unsafe { GetExitCodeProcess(process_handle.as_raw(), &mut exit_code) != 0 } {
-        Ok(exit_code as i32)
-    } else {
-        Ok(0)
-    }
+    Ok(wait_for_process_exit_code(&process_handle, 0))
 }
