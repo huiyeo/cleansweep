@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Moon, Sun, X, XCircle } from "lucide-react";
 import type {
   ActiveTab,
   ActiveTrackingSession,
@@ -9,17 +9,42 @@ import type {
   LeftoverItem,
   StartupItem,
   SystemSummary,
+  ThemeMode,
+  ToastMessage,
+  ToastSeverity,
   TrackedInstallation,
 } from "./types";
-import { backend, formatKb } from "./api/backend";
+import { backend, formatKb, type BackendApi } from "./api/backend";
 import { Sidebar } from "./components/Sidebar";
 import { UninstallerView } from "./components/UninstallerView";
 import { StartupView } from "./components/StartupView";
 import { TrackerView } from "./components/TrackerView";
 import { LeftoverModal } from "./components/LeftoverModal";
 
-export const App: React.FC = () => {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+export const THEME_STORAGE_KEY = "cleansweep.theme";
+
+function resolveInitialTheme(): ThemeMode {
+  if (typeof window === "undefined") return "light";
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "light" || stored === "dark") {
+      return stored;
+    }
+  } catch {
+    // Ignore restricted storage environments and fall back to OS preference.
+  }
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
+
+export interface AppProps {
+  api?: BackendApi;
+}
+
+export const App: React.FC<AppProps> = ({ api = backend }) => {
+  const [theme, setTheme] = useState<ThemeMode>(resolveInitialTheme);
   const [activeTab, setActiveTab] = useState<ActiveTab>("uninstaller");
   const [appFilter, setAppFilter] = useState<AppFilter>("all");
 
@@ -30,7 +55,9 @@ export const App: React.FC = () => {
   const [trackedRecords, setTrackedRecords] = useState<TrackedInstallation[]>([]);
 
   const [loading, setLoading] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
 
   const [leftoverTarget, setLeftoverTarget] = useState<{
     appName: string;
@@ -43,22 +70,56 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 3600);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === "light" ? "dark" : "light";
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage write failures in restricted environments.
+      }
+      return next;
+    });
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const notify = useCallback((message: string, severity: ToastSeverity = "success") => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    const id = ++toastIdRef.current;
+    setToast({ id, message, severity });
+    const durationMs = severity === "error" ? 5000 : 3600;
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr));
+      toastTimerRef.current = null;
+    }, durationMs);
   }, []);
 
   const refreshAll = useCallback(async () => {
     setLoading(true);
     try {
       const [sum, appList, startups, session, tracked] = await Promise.all([
-        backend.getSummary(),
-        backend.listInstalledApps(),
-        backend.listStartupItems(),
-        backend.getActiveTrackingSession(),
-        backend.listTrackedInstalls(),
+        api.getSummary(),
+        api.listInstalledApps(),
+        api.listStartupItems(),
+        api.getActiveTrackingSession(),
+        api.listTrackedInstalls(),
       ]);
       setSummary(sum);
       setApps(appList);
@@ -66,11 +127,11 @@ export const App: React.FC = () => {
       setActiveSession(session);
       setTrackedRecords(tracked);
     } catch (err) {
-      notify(`加载数据失败: ${String(err)}`);
+      notify(`加载数据失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [api, notify]);
 
   useEffect(() => {
     refreshAll();
@@ -79,12 +140,15 @@ export const App: React.FC = () => {
   const handleUninstall = async (app: InstalledApp, quiet: boolean) => {
     try {
       setLoading(true);
-      const res = await backend.uninstallApp(app.id, quiet);
-      notify(res.message);
+      const res = await api.uninstallApp(app.id, quiet);
+      notify(
+        res.message,
+        res.success && res.completionGate === "confirmed_removed" ? "success" : "warning"
+      );
       await refreshAll();
 
       // Automatically trigger Uninstall Wizard leftover scan after uninstall
-      const leftovers = await backend.scanLeftovers(app);
+      const leftovers = await api.scanLeftovers(app);
       setLeftoverTarget({
         appName: app.name,
         items: leftovers,
@@ -92,7 +156,7 @@ export const App: React.FC = () => {
         cleaning: false,
       });
     } catch (err) {
-      notify(`卸载失败: ${String(err)}`);
+      notify(`卸载失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -101,7 +165,7 @@ export const App: React.FC = () => {
   const handleForceRemove = async (app: InstalledApp) => {
     try {
       setLoading(true);
-      const [res, leftovers] = await backend.forceRemoveApp(app.id);
+      const [res, leftovers] = await api.forceRemoveApp(app.id);
       notify(res.message);
       await refreshAll();
       setLeftoverTarget({
@@ -111,7 +175,7 @@ export const App: React.FC = () => {
         cleaning: false,
       });
     } catch (err) {
-      notify(`强制移除失败: ${String(err)}`);
+      notify(`强制移除失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -120,7 +184,7 @@ export const App: React.FC = () => {
   const handleScanLeftovers = async (app: InstalledApp) => {
     try {
       setLoading(true);
-      const leftovers = await backend.scanLeftovers(app);
+      const leftovers = await api.scanLeftovers(app);
       setLeftoverTarget({
         appName: app.name,
         items: leftovers,
@@ -128,7 +192,7 @@ export const App: React.FC = () => {
         cleaning: false,
       });
     } catch (err) {
-      notify(`扫描残留失败: ${String(err)}`);
+      notify(`扫描残留失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -138,32 +202,32 @@ export const App: React.FC = () => {
     if (!leftoverTarget) return;
     setLeftoverTarget({ ...leftoverTarget, cleaning: true });
     try {
-      const report = await backend.cleanLeftovers(selected);
+      const report = await api.cleanLeftovers(selected);
       setLeftoverTarget({ ...leftoverTarget, cleaning: false, report });
       await refreshAll();
     } catch (err) {
       setLeftoverTarget({ ...leftoverTarget, cleaning: false });
-      notify(`清理失败: ${String(err)}`);
+      notify(`清理失败: ${String(err)}`, "error");
     }
   };
 
   const handleToggleStartup = async (item: StartupItem, enabled: boolean) => {
     try {
-      await backend.setStartupEnabled(item.id, enabled);
+      await api.setStartupEnabled(item.id, enabled);
       notify(`${enabled ? "已启用" : "已禁用"}启动项：${item.name}`);
       await refreshAll();
     } catch (err) {
-      notify(`操作失败: ${String(err)}`);
+      notify(`操作失败: ${String(err)}`, "error");
     }
   };
 
   const handleDeleteStartup = async (item: StartupItem) => {
     try {
-      await backend.deleteStartupItem(item.id);
+      await api.deleteStartupItem(item.id);
       notify(`已删除启动项：${item.name}`);
       await refreshAll();
     } catch (err) {
-      notify(`删除失败: ${String(err)}`);
+      notify(`删除失败: ${String(err)}`, "error");
     }
   };
 
@@ -174,11 +238,11 @@ export const App: React.FC = () => {
   ) => {
     try {
       setLoading(true);
-      const session = await backend.startTrackingSession(appName, installerPath, launch);
+      const session = await api.startTrackingSession(appName, installerPath, launch);
       setActiveSession(session);
       notify(`已为 "${appName}" 建立基线快照，开始追踪安装`);
     } catch (err) {
-      notify(`启动追踪失败: ${String(err)}`);
+      notify(`启动追踪失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -187,41 +251,67 @@ export const App: React.FC = () => {
   const handleFinishTracking = async () => {
     try {
       setLoading(true);
-      const record = await backend.finishTrackingSession();
+      const record = await api.finishTrackingSession();
       notify(
         `追踪完成：${record.appName} 新增 ${record.createdFiles.length} 个文件与 ${record.createdRegistryKeys.length} 个注册表项`
       );
       await refreshAll();
     } catch (err) {
-      notify(`生成追踪差异失败: ${String(err)}`);
+      notify(`生成追踪差异失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
   };
 
   const handleCancelTracking = async () => {
-    await backend.cancelTrackingSession();
-    setActiveSession(null);
-    notify("已取消当前安装追踪会话");
+    try {
+      await api.cancelTrackingSession();
+      setActiveSession(null);
+      notify("已取消当前安装追踪会话", "warning");
+    } catch (err) {
+      notify(`取消追踪失败: ${String(err)}`, "error");
+    }
   };
 
   const handleRollbackTracked = async (rec: TrackedInstallation) => {
     try {
       setLoading(true);
-      const report = await backend.rollbackTrackedInstall(rec.id);
+      const report = await api.rollbackTrackedInstall(rec.id);
       notify(`已回滚卸载 ${rec.appName}，共移除 ${report.removedCount} 项记录变更`);
       await refreshAll();
     } catch (err) {
-      notify(`回滚失败: ${String(err)}`);
+      notify(`回滚失败: ${String(err)}`, "error");
     } finally {
       setLoading(false);
     }
   };
 
   const handleDeleteTrackedRecord = async (rec: TrackedInstallation) => {
-    await backend.deleteTrackedRecord(rec.id);
-    notify(`已删除追踪记录：${rec.appName}`);
-    await refreshAll();
+    try {
+      await api.deleteTrackedRecord(rec.id);
+      notify(`已删除追踪记录：${rec.appName}`, "success");
+      await refreshAll();
+    } catch (err) {
+      notify(`删除追踪记录失败: ${String(err)}`, "error");
+    }
+  };
+
+  const handleOpenPath = async (path: string) => {
+    try {
+      await api.openPath(path);
+      notify("已请求打开安装目录", "success");
+    } catch (err) {
+      notify(`打开目录失败: ${String(err)}`, "error");
+    }
+  };
+
+  const handleOpenRegistryKey = async (keyPath: string) => {
+    try {
+      await api.openRegistryKey(keyPath);
+      notify("已请求在注册表编辑器中定位", "success");
+    } catch (err) {
+      notify(`打开注册表失败: ${String(err)}`, "error");
+    }
   };
 
   return (
@@ -244,7 +334,8 @@ export const App: React.FC = () => {
             onUninstall={handleUninstall}
             onForceRemove={handleForceRemove}
             onScanLeftovers={handleScanLeftovers}
-            onNotify={notify}
+            onOpenPath={handleOpenPath}
+            onOpenRegistryKey={handleOpenRegistryKey}
           />
         )}
 
@@ -286,7 +377,7 @@ export const App: React.FC = () => {
             id="btn-toggle-theme"
             className="btn btn-sm"
             style={{ padding: "2px 8px", height: 22 }}
-            onClick={() => setTheme(theme === "light" ? "dark" : "light")}
+            onClick={toggleTheme}
           >
             {theme === "light" ? <Moon size={12} /> : <Sun size={12} />}
             <span>{theme === "light" ? "深色" : "浅色"}</span>
@@ -305,7 +396,29 @@ export const App: React.FC = () => {
         />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div
+          className={`toast toast-${toast.severity}`}
+          data-severity={toast.severity}
+          role={toast.severity === "success" ? "status" : "alert"}
+          aria-live={toast.severity === "error" ? "assertive" : "polite"}
+        >
+          <span className="toast-icon" aria-hidden="true">
+            {toast.severity === "success" && <CheckCircle2 size={16} />}
+            {toast.severity === "warning" && <AlertTriangle size={16} />}
+            {toast.severity === "error" && <XCircle size={16} />}
+          </span>
+          <span className="toast-message">{toast.message}</span>
+          <button
+            type="button"
+            className="toast-dismiss"
+            onClick={dismissToast}
+            aria-label="关闭通知"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

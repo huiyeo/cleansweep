@@ -190,7 +190,36 @@ let previewSession: ActiveTrackingSession | null = null;
 let previewUninstallSession: ActiveUninstallSession | null = null;
 let previewTracked: TrackedInstallation[] = [];
 
-export const backend = {
+export interface BackendApi {
+  getSummary(): Promise<SystemSummary>;
+  listInstalledApps(): Promise<InstalledApp[]>;
+  uninstallApp(appId: string, quiet: boolean): Promise<UninstallResult>;
+  checkAppInstalled(appId: string): Promise<boolean>;
+  getActiveUninstallSession(): Promise<ActiveUninstallSession | null>;
+  completeUninstallSession(): Promise<void>;
+  cancelUninstallSession(): Promise<void>;
+  forceRemoveApp(appId: string): Promise<[UninstallResult, LeftoverItem[]]>;
+  scanLeftovers(app: InstalledApp): Promise<LeftoverItem[]>;
+  cleanLeftovers(items: LeftoverItem[]): Promise<CleanupReport>;
+  listStartupItems(): Promise<StartupItem[]>;
+  setStartupEnabled(id: string, enabled: boolean): Promise<StartupItem>;
+  deleteStartupItem(id: string): Promise<void>;
+  openPath(path: string): Promise<void>;
+  openRegistryKey(keyPath: string): Promise<void>;
+  startTrackingSession(
+    appName: string,
+    installerPath: string,
+    launch: boolean
+  ): Promise<ActiveTrackingSession>;
+  getActiveTrackingSession(): Promise<ActiveTrackingSession | null>;
+  cancelTrackingSession(): Promise<void>;
+  finishTrackingSession(): Promise<TrackedInstallation>;
+  listTrackedInstalls(): Promise<TrackedInstallation[]>;
+  deleteTrackedRecord(id: string): Promise<void>;
+  rollbackTrackedInstall(id: string): Promise<CleanupReport>;
+}
+
+export const backend: BackendApi = {
   async getSummary(): Promise<SystemSummary> {
     if (isTauriEnv()) return invoke("get_summary");
     return {

@@ -1,77 +1,97 @@
 :root {
-  --font-sans: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", -apple-system,
+    BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", ui-monospace, SFMono-Regular,
+    monospace;
+
+  /* Fluent 2 Spacing & Radius Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
 
   /* Light Fluent Desktop Palette */
   --bg-canvas: #f3f5f8;
-  --bg-sidebar: #ebeff5;
+  --bg-sidebar: #edf0f5;
   --bg-surface: #ffffff;
   --bg-surface-subtle: #f8fafc;
+  --bg-surface-elevated: #ffffff;
   --bg-hover: #eef2f7;
-  --bg-selected: #e6f0ff;
+  --bg-selected: #e5effe;
 
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
+  --border-focus: #0067c0;
 
-  --text-primary: #0f172a;
+  --text-primary: #1a1f29;
   --text-secondary: #475569;
   --text-muted: #64748b;
 
-  --accent: #0f62fe;
-  --accent-hover: #0353e9;
-  --accent-soft: rgba(15, 98, 254, 0.1);
+  --accent: #0067c0;
+  --accent-hover: #005a9e;
+  --accent-soft: rgba(0, 103, 192, 0.1);
 
-  --danger: #dc2626;
-  --danger-hover: #b91c1c;
-  --danger-soft: rgba(220, 38, 38, 0.1);
+  --danger: #c42b1c;
+  --danger-hover: #a62215;
+  --danger-soft: rgba(196, 43, 28, 0.1);
+  --danger-border: rgba(196, 43, 28, 0.35);
 
-  --success: #059669;
-  --success-soft: rgba(5, 150, 105, 0.12);
+  --success: #0f7b0f;
+  --success-soft: rgba(15, 123, 15, 0.11);
+  --success-border: rgba(15, 123, 15, 0.32);
 
-  --warning: #d97706;
-  --warning-soft: rgba(217, 119, 6, 0.14);
+  --warning: #9d5d00;
+  --warning-soft: rgba(157, 93, 0, 0.12);
+  --warning-border: rgba(157, 93, 0, 0.35);
 
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
-  --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.22);
-
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.02);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-modal: 0 24px 56px rgba(15, 23, 42, 0.24);
 }
 
 [data-theme="dark"] {
-  --bg-canvas: #14171c;
-  --bg-sidebar: #181c22;
-  --bg-surface: #1d222a;
-  --bg-surface-subtle: #191d24;
-  --bg-hover: #252b35;
-  --bg-selected: rgba(59, 130, 246, 0.18);
+  --bg-canvas: #1c1f24;
+  --bg-sidebar: #20242b;
+  --bg-surface: #272c35;
+  --bg-surface-subtle: #222730;
+  --bg-surface-elevated: #2e3440;
+  --bg-hover: #303744;
+  --bg-selected: rgba(96, 205, 255, 0.14);
 
-  --border-subtle: #2b323d;
-  --border-strong: #394250;
+  --border-subtle: #353c48;
+  --border-strong: #464f5e;
+  --border-focus: #60cdff;
 
-  --text-primary: #f1f5f9;
+  --text-primary: #f3f6fa;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
 
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent: #4cc2ff;
+  --accent-hover: #60cdff;
+  --accent-soft: rgba(76, 194, 255, 0.16);
 
-  --danger: #ef4444;
-  --danger-hover: #dc2626;
-  --danger-soft: rgba(239, 68, 68, 0.16);
+  --danger: #ff99a4;
+  --danger-hover: #f87171;
+  --danger-soft: rgba(255, 153, 164, 0.14);
+  --danger-border: rgba(255, 153, 164, 0.38);
 
-  --success: #10b981;
-  --success-soft: rgba(16, 185, 129, 0.16);
+  --success: #6ccb5f;
+  --success-soft: rgba(108, 203, 95, 0.14);
+  --success-border: rgba(108, 203, 95, 0.36);
 
-  --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.16);
+  --warning: #fce100;
+  --warning-soft: rgba(252, 225, 0, 0.14);
+  --warning-border: rgba(252, 225, 0, 0.38);
 
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
-  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 28px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.6);
 }
 
 *,
@@ -102,6 +122,13 @@ select {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
 }
 
 /* App Shell */
@@ -359,6 +386,10 @@ select {
   color: #ffffff;
 }
 
+[data-theme="dark"] .btn-primary {
+  color: #0b1622;
+}
+
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
@@ -368,6 +399,10 @@ select {
   background: var(--danger);
   border-color: var(--danger);
   color: #ffffff;
+}
+
+[data-theme="dark"] .btn-danger {
+  color: #1f0a0c;
 }
 
 .btn-danger:hover:not(:disabled) {
@@ -835,19 +870,80 @@ select {
 /* Toast Notification */
 .toast {
   position: fixed;
-  right: 20px;
+  right: var(--space-5);
   bottom: 44px;
   z-index: 60;
-  padding: 10px 16px;
+  max-width: min(460px, calc(100vw - 40px));
+  padding: 10px 12px 10px 14px;
   border-radius: var(--radius-md);
-  background: var(--text-primary);
-  color: var(--bg-surface);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-left-width: 4px;
   font-size: 13px;
   font-weight: 500;
   box-shadow: var(--shadow-md);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+
+.toast-success {
+  border-color: var(--success-border);
+  border-left-color: var(--success);
+}
+
+.toast-success .toast-icon {
+  color: var(--success);
+}
+
+.toast-warning {
+  border-color: var(--warning-border);
+  border-left-color: var(--warning);
+}
+
+.toast-warning .toast-icon {
+  color: var(--warning);
+}
+
+.toast-error {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+}
+
+.toast-error .toast-icon {
+  color: var(--danger);
+}
+
+.toast-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.toast-dismiss:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .empty-state {

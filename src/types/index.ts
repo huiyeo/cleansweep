@@ -125,3 +125,11 @@ export interface SystemSummary {
 
 export type ActiveTab = "uninstaller" | "startup" | "tracker";
 export type AppFilter = "all" | "desktop" | "store" | "system" | "tracked";
+export type ThemeMode = "light" | "dark";
+export type ToastSeverity = "success" | "warning" | "error";
+
+export interface ToastMessage {
+  id: number;
+  message: string;
+  severity: ToastSeverity;
+}

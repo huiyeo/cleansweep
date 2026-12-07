@@ -11,7 +11,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import type { AppFilter, InstalledApp } from "../types";
-import { backend, formatKb } from "../api/backend";
+import { formatKb } from "../api/backend";
 
 interface UninstallerViewProps {
   apps: InstalledApp[];
@@ -21,7 +21,8 @@ interface UninstallerViewProps {
   onUninstall: (app: InstalledApp, quiet: boolean) => void;
   onForceRemove: (app: InstalledApp) => void;
   onScanLeftovers: (app: InstalledApp) => void;
-  onNotify: (msg: string) => void;
+  onOpenPath: (path: string) => void;
+  onOpenRegistryKey: (keyPath: string) => void;
 }
 
 type SortKey = "name" | "publisher" | "estimatedSizeKb" | "installDate";
@@ -34,7 +35,8 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
   onUninstall,
   onForceRemove,
   onScanLeftovers,
-  onNotify,
+  onOpenPath,
+  onOpenRegistryKey,
 }) => {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -299,10 +301,7 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
                     <button
                       className="btn btn-sm"
                       style={{ marginTop: 4 }}
-                      onClick={() => {
-                        backend.openPath(selectedApp.installLocation!);
-                        onNotify("已请求打开安装目录");
-                      }}
+                      onClick={() => onOpenPath(selectedApp.installLocation!)}
                     >
                       <FolderOpen size={12} />
                       <span>在资源管理器中打开</span>
@@ -319,10 +318,7 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
                     <button
                       className="btn btn-sm"
                       style={{ marginTop: 4 }}
-                      onClick={() => {
-                        backend.openRegistryKey(selectedApp.registryKey);
-                        onNotify("已请求在注册表编辑器中定位");
-                      }}
+                      onClick={() => onOpenRegistryKey(selectedApp.registryKey)}
                     >
                       <Database size={12} />
                       <span>在 Regedit 中查看</span>
