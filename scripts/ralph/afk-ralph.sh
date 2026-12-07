@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE="${RALPH_PROMPT_FILE:-$SCRIPT_DIR/prompt.md}"
 MODE="${RALPH_AGY_MODE:-auto}"
 USE_SANDBOX=1
-SKIP_PERMISSIONS=0
+SKIP_PERMISSIONS=1
 USE_WORKTREE=0
 MODEL="${RALPH_MODEL:-}"
 EFFORT="${RALPH_EFFORT:-}"
@@ -48,7 +48,8 @@ Options:
   --timeout <duration>            Per-iteration --print-timeout (default: $PRINT_TIMEOUT)
   --worktree                      Run the batch on a temporary branch in an isolated git worktree
   --no-sandbox                    Disable agy's --sandbox terminal containment flag
-  --dangerously-skip-permissions  Auto-approve all tool calls (use ONLY inside external isolation)
+  --dangerously-skip-permissions  Auto-approve all tool calls (default in this repo's AFK loop)
+  --no-skip-permissions           Use --mode/--sandbox instead of --dangerously-skip-permissions
   -h, --help                      Show this help message and exit
 EOF
 }
@@ -90,6 +91,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dangerously-skip-permissions)
       SKIP_PERMISSIONS=1
+      shift
+      ;;
+    --no-skip-permissions)
+      SKIP_PERMISSIONS=0
       shift
       ;;
     -h|--help)
@@ -181,7 +186,11 @@ STREAM_FILTER='if .event == "step_update" then (if .step_update.step_type == "ag
 
 START_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
 
-echo "=== Ralph AFK Loop Start via agy (max iterations: $MAX_ITERATIONS, mode: $MODE, sandbox: $USE_SANDBOX) ==="
+if (( SKIP_PERMISSIONS )); then
+  echo "=== Ralph AFK Loop Start via agy (max iterations: $MAX_ITERATIONS, dangerously-skip-permissions: 1) ==="
+else
+  echo "=== Ralph AFK Loop Start via agy (max iterations: $MAX_ITERATIONS, mode: $MODE, sandbox: $USE_SANDBOX) ==="
+fi
 [[ -n "$START_COMMIT" ]] && echo "Base commit for /code-review: $START_COMMIT"
 
 for ((i = 1; i <= MAX_ITERATIONS; i++)); do
