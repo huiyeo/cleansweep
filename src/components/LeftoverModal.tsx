@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import {
   X,
   Folder,
@@ -13,6 +13,8 @@ import {
 import type { CleanupReport, LeftoverItem } from "../types";
 import { formatBytes } from "../api/backend";
 
+type LeftoverCategoryFilter = "all" | "filesystem" | "registry";
+
 interface LeftoverModalProps {
   appName: string;
   items: LeftoverItem[];
@@ -20,6 +22,14 @@ interface LeftoverModalProps {
   report: CleanupReport | null;
   onClean: (selected: LeftoverItem[]) => void;
   onClose: () => void;
+}
+
+function isRegistryLeftover(item: LeftoverItem): boolean {
+  return item.kind === "registry_key";
+}
+
+function getDefaultSelectedIds(items: LeftoverItem[]): Set<string> {
+  return new Set(items.filter((i) => i.selectedByDefault).map((i) => i.id));
 }
 
 export const LeftoverModal: React.FC<LeftoverModalProps> = ({
@@ -30,9 +40,56 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
   onClean,
   onClose,
 }) => {
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(
-    () => new Set(items.filter((i) => i.selectedByDefault).map((i) => i.id))
+  const titleId = useId();
+  const [category, setCategory] = useState<LeftoverCategoryFilter>("all");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() =>
+    getDefaultSelectedIds(items)
   );
+
+  const itemsSignature = useMemo(
+    () => items.map((i) => `${i.id}:${i.selectedByDefault ? "1" : "0"}`).join("|"),
+    [items]
+  );
+
+  useEffect(() => {
+    setSelectedIds(getDefaultSelectedIds(items));
+    setCategory("all");
+  }, [itemsSignature]);
+
+  const handleRequestClose = useCallback(() => {
+    if (cleaning) return;
+    onClose();
+  }, [cleaning, onClose]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !cleaning) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [cleaning, onClose]);
+
+  const filesystemCount = useMemo(
+    () => items.filter((i) => !isRegistryLeftover(i)).length,
+    [items]
+  );
+
+  const registryCount = useMemo(
+    () => items.filter((i) => isRegistryLeftover(i)).length,
+    [items]
+  );
+
+  const visibleItems = useMemo(() => {
+    if (category === "filesystem") {
+      return items.filter((i) => !isRegistryLeftover(i));
+    }
+    if (category === "registry") {
+      return items.filter((i) => isRegistryLeftover(i));
+    }
+    return items;
+  }, [category, items]);
 
   const selectedItems = useMemo(
     () => items.filter((i) => selectedIds.has(i.id)),
@@ -45,6 +102,7 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
   );
 
   const toggle = (id: string) => {
+    if (cleaning) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -53,10 +111,16 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
     });
   };
 
-  const selectSafeOnly = () => {
-    setSelectedIds(
-      new Set(items.filter((i) => i.risk !== "review").map((i) => i.id))
-    );
+  const selectAll = () => {
+    setSelectedIds(new Set(items.map((i) => i.id)));
+  };
+
+  const selectRecommendedOnly = () => {
+    setSelectedIds(new Set(items.filter((i) => i.risk !== "review").map((i) => i.id)));
+  };
+
+  const deselectAll = () => {
+    setSelectedIds(new Set());
   };
 
   const renderIcon = (kind: LeftoverItem["kind"]) => {
@@ -91,21 +155,102 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-backdrop"
+      data-testid="leftover-modal-backdrop"
+      onClick={handleRequestClose}
+    >
+      <div
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <div>
-            <h3 style={{ margin: 0, fontSize: 16 }}>
+            <h3 id={titleId} style={{ margin: 0, fontSize: 16 }}>
               残留深度扫描向导 — {appName}
             </h3>
             <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 2 }}>
               发现 {items.length} 项关联文件与注册表残留，所有删除操作均受系统路径安全白名单保护
             </div>
           </div>
-          <button className="btn btn-icon" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={handleRequestClose}
+            disabled={cleaning}
+            aria-label="关闭"
+          >
             <X size={16} />
           </button>
         </div>
+
+        {!report && items.length > 0 && (
+          <div className="leftover-controls-bar">
+            <div
+              className="leftover-filter-tabs"
+              role="tablist"
+              aria-label="残留分类筛选"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === "all"}
+                className={`leftover-filter-tab ${category === "all" ? "is-active" : ""}`}
+                onClick={() => setCategory("all")}
+              >
+                全部 ({items.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === "filesystem"}
+                className={`leftover-filter-tab ${category === "filesystem" ? "is-active" : ""}`}
+                onClick={() => setCategory("filesystem")}
+              >
+                文件系统 ({filesystemCount})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === "registry"}
+                className={`leftover-filter-tab ${category === "registry" ? "is-active" : ""}`}
+                onClick={() => setCategory("registry")}
+              >
+                注册表 ({registryCount})
+              </button>
+            </div>
+
+            <div className="leftover-bulk-actions" role="group" aria-label="批量选择">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={cleaning}
+                onClick={selectAll}
+              >
+                全选
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={cleaning}
+                onClick={selectRecommendedOnly}
+              >
+                仅选推荐项
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={cleaning}
+                onClick={deselectAll}
+              >
+                取消全选
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="modal-body">
           {report ? (
@@ -136,12 +281,20 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
               <ShieldCheck size={34} color="var(--success)" />
               <div>未发现明显的文件或注册表残留，非常干净！</div>
             </div>
+          ) : visibleItems.length === 0 ? (
+            <div className="empty-state" style={{ padding: "32px 12px" }}>
+              <div>当前分类下无残留项</div>
+            </div>
           ) : (
-            items.map((item) => (
-              <label key={item.id} className="leftover-row">
+            visibleItems.map((item) => (
+              <label
+                key={item.id}
+                className={`leftover-row ${cleaning ? "is-disabled" : ""}`}
+              >
                 <input
                   type="checkbox"
                   checked={selectedIds.has(item.id)}
+                  disabled={cleaning}
                   onChange={() => toggle(item.id)}
                   style={{ marginTop: 3 }}
                 />
@@ -182,27 +335,31 @@ export const LeftoverModal: React.FC<LeftoverModalProps> = ({
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
                 系统保持整洁
               </span>
-              <button className="btn btn-primary" onClick={onClose}>
+              <button type="button" className="btn btn-primary" onClick={handleRequestClose}>
                 完成
               </button>
             </>
           ) : (
             <>
-              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                <button className="btn btn-sm" onClick={selectSafeOnly}>
-                  仅选推荐项
-                </button>
-                <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  已选 {selectedItems.length} / {items.length} 项（预计释放{" "}
-                  {formatBytes(totalSelectedBytes)}）
-                </span>
-              </div>
+              <span
+                data-testid="leftover-selection-summary"
+                style={{ fontSize: 12, color: "var(--text-muted)" }}
+              >
+                已选 {selectedItems.length} / {items.length} 项（预计释放{" "}
+                {formatBytes(totalSelectedBytes)}）
+              </span>
               <div style={{ display: "flex", gap: 8 }}>
-                <button className="btn" onClick={onClose}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={cleaning}
+                  onClick={handleRequestClose}
+                >
                   取消
                 </button>
                 <button
                   id="btn-confirm-clean-leftovers"
+                  type="button"
                   className="btn btn-danger"
                   disabled={selectedItems.length === 0 || cleaning}
                   onClick={() => onClean(selectedItems)}

@@ -8,17 +8,30 @@ import {
   FolderOpen,
   Database,
   RefreshCw,
+  ArrowUp,
+  ArrowDown,
   ArrowUpDown,
+  Loader2,
+  Clock,
+  AlertTriangle,
+  Moon,
+  Sun,
 } from "lucide-react";
-import type { AppFilter, InstalledApp } from "../types";
+import type { AppFilter, InstalledApp, ThemeMode, UninstallSessionUiState } from "../types";
 import { formatKb } from "../api/backend";
 
 interface UninstallerViewProps {
   apps: InstalledApp[];
   filter: AppFilter;
   loading: boolean;
+  theme: ThemeMode;
+  uninstallSession: UninstallSessionUiState | null;
+  uninstallActionBusy: boolean;
   onRefresh: () => void;
+  onToggleTheme: () => void;
   onUninstall: (app: InstalledApp, quiet: boolean) => void;
+  onConfirmUninstallComplete: () => void;
+  onCancelUninstallSession: () => void;
   onForceRemove: (app: InstalledApp) => void;
   onScanLeftovers: (app: InstalledApp) => void;
   onOpenPath: (path: string) => void;
@@ -27,12 +40,43 @@ interface UninstallerViewProps {
 
 type SortKey = "name" | "publisher" | "estimatedSizeKb" | "installDate";
 
+function filterLabel(filter: AppFilter): string {
+  switch (filter) {
+    case "all":
+      return "全部应用";
+    case "desktop":
+      return "桌面软件";
+    case "store":
+      return "Store 应用";
+    case "system":
+      return "系统组件";
+    case "tracked":
+      return "已追踪安装";
+  }
+}
+
+function hasStandardUninstallCommand(app: InstalledApp | null): boolean {
+  if (!app) return false;
+  return app.source === "windows_store" || Boolean(app.uninstallString?.trim());
+}
+
+function hasSilentUninstallCommand(app: InstalledApp | null): boolean {
+  if (!app) return false;
+  return app.source === "windows_store" || Boolean(app.quietUninstallString?.trim());
+}
+
 export const UninstallerView: React.FC<UninstallerViewProps> = ({
   apps,
   filter,
   loading,
+  theme,
+  uninstallSession,
+  uninstallActionBusy,
   onRefresh,
+  onToggleTheme,
   onUninstall,
+  onConfirmUninstallComplete,
+  onCancelUninstallSession,
   onForceRemove,
   onScanLeftovers,
   onOpenPath,
@@ -81,6 +125,23 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
     [filtered, selectedId]
   );
 
+  const sessionLocked = uninstallSession !== null;
+  const sessionLockHint = uninstallSession
+    ? `当前正在卸载 ${uninstallSession.app.name}，请等待完成或取消后再试`
+    : undefined;
+  const canStandardUninstall = hasStandardUninstallCommand(selectedApp);
+  const canSilentUninstall = hasSilentUninstallCommand(selectedApp);
+  const standardUninstallTooltip = sessionLocked
+    ? sessionLockHint
+    : !canStandardUninstall
+    ? "该应用未提供原生卸载命令，请使用“强制移除”清理"
+    : undefined;
+  const silentUninstallTooltip = sessionLocked
+    ? sessionLockHint
+    : !canSilentUninstall
+    ? "该应用未提供静默卸载命令"
+    : "使用静默参数自动卸载";
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
       setSortAsc(!sortAsc);
@@ -103,9 +164,43 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
     }
   };
 
+  const renderSortHeader = (key: SortKey, label: string, width: string) => {
+    const isActive = sortKey === key;
+    const ariaSort = isActive ? (sortAsc ? "ascending" : "descending") : "none";
+    const direction = isActive ? (sortAsc ? "asc" : "desc") : "none";
+
+    return (
+      <th style={{ width }} className="sortable-col" aria-sort={ariaSort}>
+        <button
+          type="button"
+          className={`sort-header-btn ${isActive ? "is-active" : ""}`}
+          onClick={() => toggleSort(key)}
+        >
+          <span>{label}</span>
+          <span
+            className="sort-indicator"
+            data-testid={`sort-indicator-${key}`}
+            data-direction={direction}
+            aria-hidden="true"
+          >
+            {isActive ? (
+              sortAsc ? (
+                <ArrowUp size={12} />
+              ) : (
+                <ArrowDown size={12} />
+              )
+            ) : (
+              <ArrowUpDown size={11} />
+            )}
+          </span>
+        </button>
+      </th>
+    );
+  };
+
   return (
     <>
-      <div className="toolbar">
+      <div className="toolbar" data-testid="uninstaller-toolbar">
         <div className="toolbar-left">
           <div className="search-box">
             <Search size={15} />
@@ -117,8 +212,18 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <span className="toolbar-status" data-testid="app-list-status">
+            {filterLabel(filter)} ·{" "}
+            {filtered.length === apps.length
+              ? `共 ${filtered.length} 项`
+              : `显示 ${filtered.length} / ${apps.length} 项`}
+          </span>
+        </div>
+
+        <div className="toolbar-right">
           <button
             id="btn-refresh-apps"
+            type="button"
             className="btn"
             onClick={onRefresh}
             disabled={loading}
@@ -127,39 +232,75 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
             <RefreshCw size={14} />
             <span>刷新</span>
           </button>
-        </div>
-
-        <div className="toolbar-right">
           <button
-            id="btn-scan-leftovers"
+            id="btn-toggle-theme"
+            type="button"
             className="btn"
-            disabled={!selectedApp}
-            onClick={() => selectedApp && onScanLeftovers(selectedApp)}
+            onClick={onToggleTheme}
+            title={theme === "light" ? "切换为深色主题" : "切换为浅色主题"}
           >
-            <Sparkles size={14} />
-            <span>扫描残留</span>
-          </button>
-          <button
-            id="btn-quiet-uninstall"
-            className="btn"
-            disabled={!selectedApp || !selectedApp.quietUninstallString}
-            onClick={() => selectedApp && onUninstall(selectedApp, true)}
-            title="使用静默参数自动卸载"
-          >
-            <Zap size={14} />
-            <span>静默卸载</span>
-          </button>
-          <button
-            id="btn-uninstall"
-            className="btn btn-primary"
-            disabled={!selectedApp}
-            onClick={() => selectedApp && onUninstall(selectedApp, false)}
-          >
-            <Trash2 size={14} />
-            <span>卸载</span>
+            {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+            <span>{theme === "light" ? "深色" : "浅色"}</span>
           </button>
         </div>
       </div>
+
+      {uninstallSession && (
+        <div
+          className={`uninstall-session-banner ${
+            uninstallSession.phase === "awaiting_completion_gate" ? "is-waiting" : ""
+          }`}
+          data-testid="uninstall-session-banner"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="uninstall-session-info">
+            <span className="uninstall-session-icon" aria-hidden="true">
+              {uninstallSession.phase === "running_uninstaller" ? (
+                <Loader2 size={18} className="spin" />
+              ) : (
+                <Clock size={18} />
+              )}
+            </span>
+            <div className="uninstall-session-copy">
+              <div className="uninstall-session-title">
+                {uninstallSession.phase === "running_uninstaller"
+                  ? `正在卸载 ${uninstallSession.app.name}（${
+                      uninstallSession.quiet ? "静默卸载" : "标准卸载"
+                    }）`
+                  : `等待卸载完成确认 — ${uninstallSession.app.name}`}
+              </div>
+              <div className="uninstall-session-desc">
+                {uninstallSession.phase === "running_uninstaller"
+                  ? uninstallSession.message
+                  : "卸载程序已退出，但该应用仍在系统中注册。CleanSweep 每 2 秒自动检测一次，检测到移除后将自动进入残留扫描。"}
+              </div>
+            </div>
+          </div>
+
+          {uninstallSession.phase === "awaiting_completion_gate" && (
+            <div className="uninstall-session-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={uninstallActionBusy}
+                onClick={onConfirmUninstallComplete}
+              >
+                <Sparkles size={13} />
+                <span>我已完成卸载，扫描残留</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={uninstallActionBusy}
+                onClick={onCancelUninstallSession}
+              >
+                <span>取消</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="workspace-split">
         <div className="table-pane">
@@ -172,19 +313,13 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th style={{ width: "38%" }} onClick={() => toggleSort("name")}>
-                    应用名称 <ArrowUpDown size={11} style={{ verticalAlign: "middle" }} />
+                  {renderSortHeader("name", "应用名称", "38%")}
+                  {renderSortHeader("publisher", "发行商", "22%")}
+                  <th style={{ width: "13%" }} className="non-sortable-col">
+                    版本
                   </th>
-                  <th style={{ width: "22%" }} onClick={() => toggleSort("publisher")}>
-                    发行商
-                  </th>
-                  <th style={{ width: "13%" }}>版本</th>
-                  <th style={{ width: "13%" }} onClick={() => toggleSort("estimatedSizeKb")}>
-                    大小 <ArrowUpDown size={11} style={{ verticalAlign: "middle" }} />
-                  </th>
-                  <th style={{ width: "14%" }} onClick={() => toggleSort("installDate")}>
-                    安装日期
-                  </th>
+                  {renderSortHeader("estimatedSizeKb", "大小", "13%")}
+                  {renderSortHeader("installDate", "安装日期", "14%")}
                 </tr>
               </thead>
               <tbody>
@@ -242,7 +377,7 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
         </div>
 
         {selectedApp && (
-          <aside className="inspector">
+          <aside className="inspector" data-testid="app-inspector">
             <div className="inspector-header">
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <span className="tag tag-blue">{sourceLabel(selectedApp.source)}</span>
@@ -259,27 +394,73 @@ export const UninstallerView: React.FC<UninstallerViewProps> = ({
               </div>
             </div>
 
-            <div className="inspector-actions">
+            <div className="inspector-actions-stack">
               <button
-                className="btn btn-primary"
+                type="button"
+                className="btn btn-primary inspector-primary-btn"
+                disabled={sessionLocked || !canStandardUninstall}
+                title={standardUninstallTooltip}
                 onClick={() => onUninstall(selectedApp, false)}
               >
                 <Trash2 size={14} />
                 <span>标准卸载</span>
               </button>
-              <button
-                className="btn"
-                onClick={() => onScanLeftovers(selectedApp)}
+
+              <div className="inspector-secondary-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={sessionLocked || !canSilentUninstall}
+                  title={silentUninstallTooltip}
+                  onClick={() => onUninstall(selectedApp, true)}
+                >
+                  <Zap size={14} />
+                  <span>静默卸载</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => onScanLeftovers(selectedApp)}
+                >
+                  <Sparkles size={14} />
+                  <span>扫描残留</span>
+                </button>
+              </div>
+            </div>
+
+            {sessionLocked && (
+              <div className="inspector-notice inspector-notice-info" data-testid="session-lock-hint">
+                <Clock size={14} aria-hidden="true" />
+                <span>{sessionLockHint}</span>
+              </div>
+            )}
+
+            {!canStandardUninstall && (
+              <div
+                className="inspector-notice inspector-notice-warning"
+                data-testid="missing-uninstall-guidance"
               >
-                <Sparkles size={14} />
-                <span>深度扫描</span>
-              </button>
+                <AlertTriangle size={14} aria-hidden="true" />
+                <span>
+                  该应用未提供原生卸载命令，标准卸载已禁用。请使用下方危险操作区的“强制移除”直接扫描并清理残留项。
+                </span>
+              </div>
+            )}
+
+            <div className="inspector-danger-zone" data-testid="inspector-danger-zone">
+              <div className="inspector-danger-label">危险操作</div>
+              <p className="inspector-danger-desc">
+                当原生卸载程序缺失或无法运行时，可跳过卸载向导直接扫描并清理残留项。
+              </p>
               <button
-                className="btn btn-danger-ghost full-span"
+                type="button"
+                className="btn btn-danger-ghost inspector-danger-btn"
+                disabled={sessionLocked}
+                title={sessionLockHint}
                 onClick={() => onForceRemove(selectedApp)}
               >
                 <ShieldAlert size={14} />
-                <span>强制移除（跳过卸载程序并清理残留）</span>
+                <span>强制移除</span>
               </button>
             </div>
 

@@ -7,6 +7,7 @@ use crate::models::{
 };
 use crate::platform::SystemBackend;
 use crate::safety::{
+    escape_powershell_single_quoted, format_windows_args, format_windows_command_line,
     parse_command_line, validate_safe_fs_delete, validate_safe_registry_delete,
 };
 use crate::scanner::{build_match_profile, evaluate_candidate};
@@ -15,10 +16,31 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use uuid::Uuid;
 use walkdir::WalkDir;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_CANCELLED, ERROR_ELEVATION_REQUIRED, HANDLE,
+    INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::System::IO::{
+    CreateIoCompletionPort, GetQueuedCompletionStatus, OVERLAPPED,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectAssociateCompletionPortInformation,
+    SetInformationJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
+};
+use windows_sys::Win32::System::SystemServices::JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO;
+use windows_sys::Win32::System::Threading::{
+    CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess, WaitForSingleObject,
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+};
+use windows_sys::Win32::UI::Shell::{
+    ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use winreg::enums::*;
 use winreg::{RegKey, RegValue};
 
@@ -119,6 +141,7 @@ impl WindowsBackend {
 
     fn read_uwp_apps(&self) -> Vec<InstalledApp> {
         let output = Command::new("powershell")
+            .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",
                 "-Command",
@@ -329,12 +352,14 @@ impl SystemBackend for WindowsBackend {
 
     fn is_app_installed(&self, app_id: &str) -> Result<bool> {
         if let Some(pkg_name) = app_id.strip_prefix("uwp::") {
+            let escaped = escape_powershell_single_quoted(pkg_name);
             let output = Command::new("powershell")
+                .creation_flags(CREATE_NO_WINDOW)
                 .args([
                     "-NoProfile",
                     "-Command",
                     &format!(
-                        "if (Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{pkg_name}' }}) {{ '1' }} else {{ '0' }}"
+                        "if (Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{escaped}' }}) {{ '1' }} else {{ '0' }}"
                     ),
                 ])
                 .output()
@@ -347,17 +372,19 @@ impl SystemBackend for WindowsBackend {
             return Ok(String::from_utf8_lossy(&output.stdout).trim() == "1");
         }
 
-        Ok(reg_key_exists(app_id))
+        Ok(is_uninstall_entry_registered(app_id))
     }
 
     fn run_uninstaller(&self, app: &InstalledApp, quiet: bool) -> Result<UninstallResult> {
         if app.source == AppSource::WindowsStore {
             let pkg_name = app.id.strip_prefix("uwp::").unwrap_or(&app.name);
+            let escaped = escape_powershell_single_quoted(pkg_name);
             let status = Command::new("powershell")
+                .creation_flags(CREATE_NO_WINDOW)
                 .args([
                     "-NoProfile",
                     "-Command",
-                    &format!("Remove-AppxPackage -Package \"{pkg_name}\""),
+                    &format!("Remove-AppxPackage -Package '{escaped}'"),
                 ])
                 .status()
                 .map_err(|e| CleanSweepError::CommandFailed(e.to_string()))?;
@@ -391,26 +418,27 @@ impl SystemBackend for WindowsBackend {
 
         let (exe, mut args) = parse_command_line(cmd_str)?;
 
-        // If MSI and quiet mode requested, ensure /qn is passed
-        if quiet && exe.to_lowercase().contains("msiexec") && !args.iter().any(|a| a.eq_ignore_ascii_case("/qn")) {
+        if quiet
+            && exe.to_lowercase().contains("msiexec")
+            && !args.iter().any(|a| a.eq_ignore_ascii_case("/qn"))
+        {
             args.push("/qn".into());
             args.push("/norestart".into());
         }
 
-        let status = Command::new(&exe)
-            .args(&args)
-            .status()
-            .map_err(|e| CleanSweepError::CommandFailed(format!("启动卸载程序失败 ({exe}): {e}")))?;
+        let code = match run_in_job_object(&exe, &args)? {
+            DirectLaunchOutcome::Exited(code) => code,
+            DirectLaunchOutcome::ElevationRequired => run_elevated_uninstaller(&exe, &args)?,
+        };
 
-        let code = status.code().unwrap_or(-1);
         Ok(UninstallResult {
             app_id: app.id.clone(),
             app_name: app.name.clone(),
             exit_code: code,
-            success: status.success() || code == 3010, // 3010 = reboot required
+            success: code == 0 || code == 3010,
             forced: false,
             completion_gate: CompletionGateStatus::StillRegistered,
-            message: if status.success() {
+            message: if code == 0 {
                 "卸载程序已执行完成，建议继续扫描残留".into()
             } else if code == 3010 {
                 "卸载完成（需要重启系统生效）".into()
@@ -841,11 +869,230 @@ fn split_reg_hive(key_path: &str) -> Result<(isize, &str)> {
     }
 }
 
+fn reg_view_flag(hive: isize, sub: &str) -> u32 {
+    if hive != HKEY_LOCAL_MACHINE {
+        return 0;
+    }
+    if sub.to_ascii_lowercase().starts_with("software\\wow6432node\\") {
+        KEY_WOW64_32KEY
+    } else {
+        KEY_WOW64_64KEY
+    }
+}
+
 fn reg_key_exists(key_path: &str) -> bool {
     let Ok((hive, sub)) = split_reg_hive(key_path) else {
         return false;
     };
     RegKey::predef(hive)
-        .open_subkey_with_flags(sub, KEY_READ)
+        .open_subkey_with_flags(sub, KEY_READ | reg_view_flag(hive, sub))
         .is_ok()
+}
+
+fn is_uninstall_entry_registered(key_path: &str) -> bool {
+    let Ok((hive, sub)) = split_reg_hive(key_path) else {
+        return false;
+    };
+    let Ok(entry) = RegKey::predef(hive)
+        .open_subkey_with_flags(sub, KEY_READ | reg_view_flag(hive, sub))
+    else {
+        return false;
+    };
+    entry
+        .get_value::<String, _>("DisplayName")
+        .is_ok_and(|name| !name.trim().is_empty())
+}
+
+struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    fn new(handle: HANDLE) -> Option<Self> {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(Self(handle))
+        }
+    }
+
+    fn as_raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+enum DirectLaunchOutcome {
+    Exited(i32),
+    ElevationRequired,
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn last_os_error() -> std::io::Error {
+    let code = unsafe { GetLastError() };
+    std::io::Error::from_raw_os_error(code as i32)
+}
+
+fn run_in_job_object(exe: &str, args: &[String]) -> Result<DirectLaunchOutcome> {
+    let job = OwnedHandle::new(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })
+        .ok_or_else(|| {
+            CleanSweepError::PlatformError(format!(
+                "创建 Windows Job Object 失败: {}",
+                last_os_error()
+            ))
+        })?;
+
+    // Win32 Job Objects do not become signaled on process exit; associating an IOCP is required
+    // to receive JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO when the entire process tree terminates.
+    let iocp = OwnedHandle::new(unsafe {
+        CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 1)
+    })
+    .ok_or_else(|| {
+        CleanSweepError::PlatformError(format!(
+            "创建 I/O Completion Port 失败: {}",
+            last_os_error()
+        ))
+    })?;
+
+    let assoc = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+        CompletionKey: job.as_raw(),
+        CompletionPort: iocp.as_raw(),
+    };
+    let associated = unsafe {
+        SetInformationJobObject(
+            job.as_raw(),
+            JobObjectAssociateCompletionPortInformation,
+            (&assoc as *const JOBOBJECT_ASSOCIATE_COMPLETION_PORT).cast(),
+            std::mem::size_of::<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>() as u32,
+        ) != 0
+    };
+
+    let mut cmd_line = to_wide_null(&format_windows_command_line(exe, args));
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+
+    let created = unsafe {
+        CreateProcessW(
+            std::ptr::null(),
+            cmd_line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED,
+            std::ptr::null(),
+            std::ptr::null(),
+            &si,
+            &mut pi,
+        )
+    };
+    if created == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_ELEVATION_REQUIRED {
+            return Ok(DirectLaunchOutcome::ElevationRequired);
+        }
+        return Err(CleanSweepError::CommandFailed(format!(
+            "启动卸载程序失败 ({exe}): {}",
+            std::io::Error::from_raw_os_error(err as i32)
+        )));
+    }
+
+    let process_handle = OwnedHandle::new(pi.hProcess).ok_or_else(|| {
+        CleanSweepError::PlatformError("CreateProcessW 未返回有效的进程句柄".into())
+    })?;
+    let thread_handle = OwnedHandle::new(pi.hThread).ok_or_else(|| {
+        CleanSweepError::PlatformError("CreateProcessW 未返回有效的线程句柄".into())
+    })?;
+
+    let assigned_to_job = associated
+        && unsafe { AssignProcessToJobObject(job.as_raw(), process_handle.as_raw()) != 0 };
+
+    if unsafe { ResumeThread(thread_handle.as_raw()) } == u32::MAX {
+        let err = last_os_error();
+        unsafe {
+            TerminateProcess(process_handle.as_raw(), 1);
+        }
+        return Err(CleanSweepError::CommandFailed(format!(
+            "恢复卸载程序主线程失败 ({exe}): {err}"
+        )));
+    }
+    drop(thread_handle);
+
+    if assigned_to_job {
+        let mut msg_id: u32 = 0;
+        let mut completion_key: usize = 0;
+        let mut overlapped: *mut OVERLAPPED = std::ptr::null_mut();
+        while unsafe {
+            GetQueuedCompletionStatus(
+                iocp.as_raw(),
+                &mut msg_id,
+                &mut completion_key,
+                &mut overlapped,
+                INFINITE,
+            ) != 0
+        } {
+            if completion_key == job.as_raw() as usize
+                && msg_id == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO
+            {
+                break;
+            }
+        }
+    }
+
+    let code = wait_for_process_exit_code(&process_handle, -1);
+    Ok(DirectLaunchOutcome::Exited(code))
+}
+
+fn wait_for_process_exit_code(process_handle: &OwnedHandle, fallback_code: i32) -> i32 {
+    unsafe {
+        WaitForSingleObject(process_handle.as_raw(), INFINITE);
+    }
+    let mut exit_code: u32 = 0;
+    if unsafe { GetExitCodeProcess(process_handle.as_raw(), &mut exit_code) != 0 } {
+        exit_code as i32
+    } else {
+        fallback_code
+    }
+}
+
+fn run_elevated_uninstaller(exe: &str, args: &[String]) -> Result<i32> {
+    let verb = to_wide_null("runas");
+    let file = to_wide_null(exe);
+    let formatted_args = format_windows_args(args);
+    let params = (!formatted_args.is_empty()).then(|| to_wide_null(&formatted_args));
+
+    let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.lpVerb = verb.as_ptr();
+    sei.lpFile = file.as_ptr();
+    sei.lpParameters = params.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+    sei.nShow = SW_SHOWNORMAL;
+
+    if unsafe { ShellExecuteExW(&mut sei) } == 0 {
+        let err = unsafe { GetLastError() };
+        if err == ERROR_CANCELLED {
+            return Err(CleanSweepError::CommandFailed(
+                "用户取消了管理员权限提权请求 (UAC)".into(),
+            ));
+        }
+        return Err(CleanSweepError::CommandFailed(format!(
+            "提权启动卸载程序失败 ({exe}): {}",
+            std::io::Error::from_raw_os_error(err as i32)
+        )));
+    }
+
+    let Some(process_handle) = OwnedHandle::new(sei.hProcess) else {
+        return Ok(0);
+    };
+
+    Ok(wait_for_process_exit_code(&process_handle, 0))
 }

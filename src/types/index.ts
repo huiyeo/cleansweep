@@ -37,6 +37,13 @@ export interface ActiveUninstallSession {
   startedAt: string;
 }
 
+export interface UninstallSessionUiState {
+  app: InstalledApp;
+  quiet: boolean;
+  phase: UninstallSessionPhase;
+  message: string;
+}
+
 export interface UninstallResult {
   appId: string;
   appName: string;
