@@ -22,12 +22,28 @@ export interface InstalledApp {
   trackedInstallId: string | null;
 }
 
+export type CompletionGateStatus = "confirmed_removed" | "still_registered";
+
+export type UninstallSessionPhase =
+  | "running_uninstaller"
+  | "awaiting_completion_gate";
+
+export interface ActiveUninstallSession {
+  sessionId: string;
+  appId: string;
+  appName: string;
+  quiet: boolean;
+  phase: UninstallSessionPhase;
+  startedAt: string;
+}
+
 export interface UninstallResult {
   appId: string;
   appName: string;
   exitCode: number;
   success: boolean;
   forced: boolean;
+  completionGate: CompletionGateStatus;
   message: string;
 }
 

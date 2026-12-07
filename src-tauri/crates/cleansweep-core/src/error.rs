@@ -11,6 +11,9 @@ pub enum CleanSweepError {
     #[error("Invalid input: {0}")]
     InvalidInput(String),
 
+    #[error("Session conflict: {0}")]
+    SessionConflict(String),
+
     #[error("Command execution failed: {0}")]
     CommandFailed(String),
 

@@ -4,3 +4,8 @@
 > 本轮 sprint 结束后请删除或 `git rm` 本文件，避免长期留在仓库。
 
 ---
+
+## 2026-12-07 — #4 Core Uninstall Session, Completion Gate & command normalization
+- **Design**: Added `CompletionGateStatus`, `UninstallSessionPhase`, `ActiveUninstallSession`, `CleanSweepError::SessionConflict`, and `SystemBackend::is_app_installed`. `CleanSweepEngine::uninstall_app` enforces a single active Uninstall Session (RAII drop guard on error/panic) and runs the Completion Gate for both Standard and Silent Uninstall; `is_app_installed` auto-clears `AwaitingCompletionGate` once the app disappears. Added pure `%ENVVAR%` expansion and MSI `/I{GUID}` -> `/X{GUID}` normalization in `safety.rs`.
+- **Files**: `src-tauri/crates/cleansweep-core/src/{error,models,lib,safety}.rs`, `src-tauri/crates/cleansweep-core/src/platform/{mod,mock,windows}.rs`, `src-tauri/src/lib.rs`, `src/types/index.ts`, `src/api/backend.ts`.
+- **Next**: Closing `#4` unblocks `#5` (Windows Job Object + `runas` elevation + refined Windows presence check); `#3` (Vitest/RTL harness + Fluent typography/theme/toasts) is also unblocked.

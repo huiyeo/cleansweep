@@ -2,8 +2,8 @@
 
 use crate::error::{CleanSweepError, Result};
 use crate::models::{
-    AppSource, InstalledApp, LeftoverItem, LeftoverKind, RiskLevel, StartupItem, StartupSource,
-    SystemSnapshot, UninstallResult,
+    AppSource, CompletionGateStatus, InstalledApp, LeftoverItem, LeftoverKind, RiskLevel,
+    StartupItem, StartupSource, SystemSnapshot, UninstallResult,
 };
 use crate::platform::SystemBackend;
 use crate::safety::{
@@ -327,6 +327,29 @@ impl SystemBackend for WindowsBackend {
         Ok(apps)
     }
 
+    fn is_app_installed(&self, app_id: &str) -> Result<bool> {
+        if let Some(pkg_name) = app_id.strip_prefix("uwp::") {
+            let output = Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "if (Get-AppxPackage | Where-Object {{ $_.PackageFullName -eq '{pkg_name}' }}) {{ '1' }} else {{ '0' }}"
+                    ),
+                ])
+                .output()
+                .map_err(|e| CleanSweepError::PlatformError(e.to_string()))?;
+            if !output.status.success() {
+                return Err(CleanSweepError::PlatformError(
+                    "查询 Microsoft Store 应用状态失败".into(),
+                ));
+            }
+            return Ok(String::from_utf8_lossy(&output.stdout).trim() == "1");
+        }
+
+        Ok(reg_key_exists(app_id))
+    }
+
     fn run_uninstaller(&self, app: &InstalledApp, quiet: bool) -> Result<UninstallResult> {
         if app.source == AppSource::WindowsStore {
             let pkg_name = app.id.strip_prefix("uwp::").unwrap_or(&app.name);
@@ -346,6 +369,7 @@ impl SystemBackend for WindowsBackend {
                 exit_code: code,
                 success: status.success(),
                 forced: false,
+                completion_gate: CompletionGateStatus::StillRegistered,
                 message: if status.success() {
                     "Microsoft Store 应用已卸载".into()
                 } else {
@@ -385,6 +409,7 @@ impl SystemBackend for WindowsBackend {
             exit_code: code,
             success: status.success() || code == 3010, // 3010 = reboot required
             forced: false,
+            completion_gate: CompletionGateStatus::StillRegistered,
             message: if status.success() {
                 "卸载程序已执行完成，建议继续扫描残留".into()
             } else if code == 3010 {

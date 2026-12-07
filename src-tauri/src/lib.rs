@@ -1,6 +1,6 @@
 use cleansweep_core::models::{
-    ActiveTrackingSession, CleanupReport, InstalledApp, LeftoverItem, StartupItem, SystemSummary,
-    TrackedInstallation, UninstallResult,
+    ActiveTrackingSession, ActiveUninstallSession, CleanupReport, InstalledApp, LeftoverItem,
+    StartupItem, SystemSummary, TrackedInstallation, UninstallResult,
 };
 use cleansweep_core::CleanSweepEngine;
 use std::sync::Arc;
@@ -35,6 +35,33 @@ async fn uninstall_app(
         .await
         .map_err(|e| e.to_string())?
         .map_err(map_err)
+}
+
+#[tauri::command]
+async fn check_app_installed(
+    state: State<'_, AppState>,
+    app_id: String,
+) -> Result<bool, String> {
+    let engine = state.engine.clone();
+    tokio::task::spawn_blocking(move || engine.is_app_installed(&app_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(map_err)
+}
+
+#[tauri::command]
+fn get_active_uninstall_session(state: State<'_, AppState>) -> Option<ActiveUninstallSession> {
+    state.engine.get_active_uninstall_session()
+}
+
+#[tauri::command]
+fn complete_uninstall_session(state: State<'_, AppState>) -> Result<(), String> {
+    state.engine.complete_uninstall_session().map_err(map_err)
+}
+
+#[tauri::command]
+fn cancel_uninstall_session(state: State<'_, AppState>) {
+    state.engine.cancel_uninstall_session()
 }
 
 #[tauri::command]
@@ -170,6 +197,10 @@ pub fn run() {
             get_summary,
             list_installed_apps,
             uninstall_app,
+            check_app_installed,
+            get_active_uninstall_session,
+            complete_uninstall_session,
+            cancel_uninstall_session,
             force_remove_app,
             scan_leftovers,
             clean_leftovers,

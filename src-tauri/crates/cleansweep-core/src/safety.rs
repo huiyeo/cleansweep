@@ -217,44 +217,142 @@ pub fn validate_safe_registry_delete(key_path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Parses a Windows uninstall command string into (executable, args).
-/// Handles both quoted paths (`"C:\Program Files\App\unins000.exe" /SILENT`)
-/// and unquoted paths (`MsiExec.exe /X{GUID}` or `C:\Program Files\App\uninstall.exe /S`).
-pub fn parse_command_line(cmd: &str) -> Result<(String, Vec<String>)> {
-    let trimmed = cmd.trim();
+/// Expands Windows-style `%ENVVAR%` placeholders using the provided case-insensitive lookup.
+/// Unresolved placeholders and lone `%` characters are preserved verbatim.
+pub fn expand_env_vars_with<F>(input: &str, lookup: F) -> String
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + 1..];
+
+        if let Some(end) = after_open.find('%') {
+            let name = &after_open[..end];
+            if !name.is_empty() {
+                if let Some(val) = lookup(name) {
+                    out.push_str(&val);
+                    rest = &after_open[end + 1..];
+                    continue;
+                }
+            }
+        }
+
+        out.push('%');
+        rest = after_open;
+    }
+
+    out.push_str(rest);
+    out
+}
+
+fn lookup_env_case_insensitive(name: &str) -> Option<String> {
+    if let Ok(val) = std::env::var(name) {
+        return Some(val);
+    }
+    std::env::vars()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v)
+}
+
+/// Expands Windows-style `%ENVVAR%` placeholders against the current process environment.
+pub fn expand_env_vars(input: &str) -> String {
+    expand_env_vars_with(input, lookup_env_case_insensitive)
+}
+
+fn is_msiexec_executable(exe: &str) -> bool {
+    let base = exe
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(exe)
+        .trim_matches('"');
+    base.eq_ignore_ascii_case("msiexec") || base.eq_ignore_ascii_case("msiexec.exe")
+}
+
+fn normalize_msi_uninstall_args(exe: &str, mut args: Vec<String>) -> Vec<String> {
+    if !is_msiexec_executable(exe) {
+        return args;
+    }
+
+    for i in 0..args.len() {
+        let arg = &args[i];
+        let bytes = arg.as_bytes();
+        if bytes.len() > 2
+            && (bytes[0] == b'/' || bytes[0] == b'-')
+            && bytes[1].eq_ignore_ascii_case(&b'i')
+            && bytes[2] == b'{'
+        {
+            args[i] = format!("/X{}", &arg[2..]);
+            continue;
+        }
+
+        if (arg.eq_ignore_ascii_case("/I") || arg.eq_ignore_ascii_case("-I"))
+            && args.get(i + 1).is_some_and(|next| next.starts_with('{'))
+        {
+            args[i] = "/X".into();
+        }
+    }
+
+    args
+}
+
+/// Parses a Windows uninstall command string into `(executable, args)` after expanding
+/// `%ENVVAR%` placeholders via `lookup` and normalizing MSI `/I{GUID}` flags to `/X{GUID}`.
+pub fn parse_command_line_with_env<F>(cmd: &str, lookup: F) -> Result<(String, Vec<String>)>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let expanded = expand_env_vars_with(cmd, lookup);
+    let trimmed = expanded.trim();
     if trimmed.is_empty() {
         return Err(CleanSweepError::InvalidInput(
             "Empty command line".into(),
         ));
     }
 
-    if let Some(rest) = trimmed.strip_prefix('"') {
+    let (exe, args) = if let Some(rest) = trimmed.strip_prefix('"') {
         if let Some(end_quote) = rest.find('"') {
             let exe = rest[..end_quote].to_string();
             let args_str = rest[end_quote + 1..].trim();
-            let args = split_args(args_str);
-            return Ok((exe, args));
+            (exe, split_args(args_str))
+        } else {
+            let parts = split_args(trimmed);
+            if parts.is_empty() {
+                return Err(CleanSweepError::InvalidInput(
+                    "Unable to parse executable from command line".into(),
+                ));
+            }
+            (parts[0].clone(), parts[1..].to_vec())
         }
-    }
+    } else {
+        let lower = trimmed.to_lowercase();
+        if let Some(exe_idx) = lower.find(".exe") {
+            let split_pos = exe_idx + 4;
+            let exe = trimmed[..split_pos].trim().to_string();
+            let args_str = trimmed[split_pos..].trim();
+            (exe, split_args(args_str))
+        } else {
+            let parts = split_args(trimmed);
+            if parts.is_empty() {
+                return Err(CleanSweepError::InvalidInput(
+                    "Unable to parse executable from command line".into(),
+                ));
+            }
+            (parts[0].clone(), parts[1..].to_vec())
+        }
+    };
 
-    // Handle unquoted paths containing `.exe` (e.g. `C:\Program Files\Foo\uninstall.exe /S`)
-    let lower = trimmed.to_lowercase();
-    if let Some(exe_idx) = lower.find(".exe") {
-        let split_pos = exe_idx + 4;
-        let exe = trimmed[..split_pos].trim().to_string();
-        let args_str = trimmed[split_pos..].trim();
-        let args = split_args(args_str);
-        return Ok((exe, args));
-    }
+    let normalized_args = normalize_msi_uninstall_args(&exe, args);
+    Ok((exe, normalized_args))
+}
 
-    // Fallback whitespace split
-    let parts = split_args(trimmed);
-    if parts.is_empty() {
-        return Err(CleanSweepError::InvalidInput(
-            "Unable to parse executable from command line".into(),
-        ));
-    }
-    Ok((parts[0].clone(), parts[1..].to_vec()))
+/// Parses a Windows uninstall command string into `(executable, args)`, expanding
+/// `%ENVVAR%` environment variables and normalizing MSI `/I{GUID}` to `/X{GUID}`.
+pub fn parse_command_line(cmd: &str) -> Result<(String, Vec<String>)> {
+    parse_command_line_with_env(cmd, lookup_env_case_insensitive)
 }
 
 fn split_args(input: &str) -> Vec<String> {
@@ -340,5 +438,71 @@ mod tests {
             parse_command_line("C:\\Program Files\\MyApp\\uninstall.exe /S").unwrap();
         assert_eq!(exe3, "C:\\Program Files\\MyApp\\uninstall.exe");
         assert_eq!(args3, vec!["/S"]);
+    }
+
+    #[test]
+    fn normalizes_msi_install_flag_to_uninstall_flag() {
+        // Guards against MSI UninstallString entries that use /I{GUID} (repair/modify wizard)
+        // instead of /X{GUID} (uninstall).
+        let (exe, args) =
+            parse_command_line("MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}").unwrap();
+        assert_eq!(exe, "MsiExec.exe");
+        assert_eq!(args, vec!["/X{12345678-1234-1234-1234-1234567890AB}"]);
+
+        let (exe2, args2) = parse_command_line(
+            r"C:\Windows\System32\msiexec.exe /i {12345678-1234-1234-1234-1234567890AB} /qn",
+        )
+        .unwrap();
+        assert_eq!(exe2, r"C:\Windows\System32\msiexec.exe");
+        assert_eq!(
+            args2,
+            vec!["/X", "{12345678-1234-1234-1234-1234567890AB}", "/qn"]
+        );
+
+        let (exe3, args3) =
+            parse_command_line("msiexec -i{12345678-1234-1234-1234-1234567890AB}").unwrap();
+        assert_eq!(exe3, "msiexec");
+        assert_eq!(args3, vec!["/X{12345678-1234-1234-1234-1234567890AB}"]);
+
+        // Non-MSI executables must not have their /I flags rewritten.
+        let (exe4, args4) =
+            parse_command_line(r#""C:\Program Files\MyApp\uninstall.exe" /I{KEEP}"#).unwrap();
+        assert_eq!(exe4, r"C:\Program Files\MyApp\uninstall.exe");
+        assert_eq!(args4, vec!["/I{KEEP}"]);
+    }
+
+    #[test]
+    fn expands_windows_env_vars_before_parsing_and_normalizing() {
+        let lookup = |name: &str| match name.to_ascii_lowercase().as_str() {
+            "programfiles" => Some(r"C:\Program Files".to_string()),
+            "programfiles(x86)" => Some(r"C:\Program Files (x86)".to_string()),
+            "systemroot" => Some(r"C:\Windows".to_string()),
+            "temp" => Some(r"C:\Users\Alice\AppData\Local\Temp".to_string()),
+            _ => None,
+        };
+
+        let (exe, args) = parse_command_line_with_env(
+            r#""%ProgramFiles(x86)%\Acme App\unins000.exe" /LOG="%TEMP%\uninstall.log""#,
+            lookup,
+        )
+        .unwrap();
+        assert_eq!(exe, r"C:\Program Files (x86)\Acme App\unins000.exe");
+        assert_eq!(args, vec![r"/LOG=C:\Users\Alice\AppData\Local\Temp\uninstall.log"]);
+
+        let (msi_exe, msi_args) = parse_command_line_with_env(
+            r"%SYSTEMROOT%\System32\MsiExec.exe /I{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}",
+            lookup,
+        )
+        .unwrap();
+        assert_eq!(msi_exe, r"C:\Windows\System32\MsiExec.exe");
+        assert_eq!(
+            msi_args,
+            vec!["/X{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}"]
+        );
+
+        assert_eq!(
+            expand_env_vars_with(r"100% done %UNKNOWN% %TEMP%", lookup),
+            r"100% done %UNKNOWN% C:\Users\Alice\AppData\Local\Temp"
+        );
     }
 }

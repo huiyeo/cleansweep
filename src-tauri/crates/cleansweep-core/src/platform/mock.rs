@@ -1,7 +1,7 @@
 use crate::error::{CleanSweepError, Result};
 use crate::models::{
-    AppSource, InstalledApp, LeftoverItem, LeftoverKind, RiskLevel, StartupItem, StartupSource,
-    SystemSnapshot, UninstallResult,
+    AppSource, CompletionGateStatus, InstalledApp, LeftoverItem, LeftoverKind, RiskLevel,
+    StartupItem, StartupSource, SystemSnapshot, UninstallResult,
 };
 use crate::platform::SystemBackend;
 use crate::safety::{validate_safe_fs_delete, validate_safe_registry_delete};
@@ -43,6 +43,11 @@ impl SystemBackend for MockBackend {
         Ok(guard.clone())
     }
 
+    fn is_app_installed(&self, app_id: &str) -> Result<bool> {
+        let guard = self.apps.lock().unwrap();
+        Ok(guard.iter().any(|a| a.id == app_id))
+    }
+
     fn run_uninstaller(&self, app: &InstalledApp, quiet: bool) -> Result<UninstallResult> {
         let mut guard = self.apps.lock().unwrap();
         guard.retain(|a| a.id != app.id);
@@ -52,6 +57,7 @@ impl SystemBackend for MockBackend {
             exit_code: 0,
             success: true,
             forced: false,
+            completion_gate: CompletionGateStatus::ConfirmedRemoved,
             message: if quiet {
                 format!("已静默卸载 {}（仿真模式），可继续清理残留项", app.name)
             } else {

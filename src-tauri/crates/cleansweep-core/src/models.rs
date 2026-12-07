@@ -31,6 +31,31 @@ pub struct InstalledApp {
     pub tracked_install_id: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompletionGateStatus {
+    ConfirmedRemoved,
+    StillRegistered,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UninstallSessionPhase {
+    RunningUninstaller,
+    AwaitingCompletionGate,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveUninstallSession {
+    pub session_id: String,
+    pub app_id: String,
+    pub app_name: String,
+    pub quiet: bool,
+    pub phase: UninstallSessionPhase,
+    pub started_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallResult {
@@ -39,6 +64,7 @@ pub struct UninstallResult {
     pub exit_code: i32,
     pub success: bool,
     pub forced: bool,
+    pub completion_gate: CompletionGateStatus,
     pub message: String,
 }
 

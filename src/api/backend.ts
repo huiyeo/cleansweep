@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ActiveTrackingSession,
+  ActiveUninstallSession,
   CleanupReport,
   InstalledApp,
   LeftoverItem,
@@ -186,6 +187,7 @@ let previewStartup: StartupItem[] = [
 ];
 
 let previewSession: ActiveTrackingSession | null = null;
+let previewUninstallSession: ActiveUninstallSession | null = null;
 let previewTracked: TrackedInstallation[] = [];
 
 export const backend = {
@@ -218,10 +220,39 @@ export const backend = {
       exitCode: 0,
       success: true,
       forced: false,
+      completionGate: "confirmed_removed",
       message: quiet
         ? `已完成 ${app?.name ?? appId} 静默卸载，建议扫描残留项`
         : `已完成 ${app?.name ?? appId} 标准卸载，建议扫描残留项`,
     };
+  },
+
+  async checkAppInstalled(appId: string): Promise<boolean> {
+    if (isTauriEnv()) return invoke("check_app_installed", { appId });
+    const stillInstalled = previewApps.some((a) => a.id === appId);
+    if (
+      !stillInstalled &&
+      previewUninstallSession?.appId === appId &&
+      previewUninstallSession.phase === "awaiting_completion_gate"
+    ) {
+      previewUninstallSession = null;
+    }
+    return stillInstalled;
+  },
+
+  async getActiveUninstallSession(): Promise<ActiveUninstallSession | null> {
+    if (isTauriEnv()) return invoke("get_active_uninstall_session");
+    return previewUninstallSession;
+  },
+
+  async completeUninstallSession(): Promise<void> {
+    if (isTauriEnv()) return invoke("complete_uninstall_session");
+    previewUninstallSession = null;
+  },
+
+  async cancelUninstallSession(): Promise<void> {
+    if (isTauriEnv()) return invoke("cancel_uninstall_session");
+    previewUninstallSession = null;
   },
 
   async forceRemoveApp(appId: string): Promise<[UninstallResult, LeftoverItem[]]> {
@@ -236,6 +267,7 @@ export const backend = {
         exitCode: 0,
         success: true,
         forced: true,
+        completionGate: "confirmed_removed",
         message: `已强制移除 ${app?.name ?? appId} 注册表卸载项，发现 ${leftovers.length} 项残留`,
       },
       leftovers,

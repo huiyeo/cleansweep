@@ -16,6 +16,9 @@ pub trait SystemBackend: Send + Sync {
 
     fn list_installed_apps(&self) -> Result<Vec<InstalledApp>>;
 
+    /// Checks whether the application identified by `app_id` is still registered as installed.
+    fn is_app_installed(&self, app_id: &str) -> Result<bool>;
+
     fn run_uninstaller(&self, app: &InstalledApp, quiet: bool) -> Result<UninstallResult>;
 
     fn scan_leftovers(&self, app: &InstalledApp) -> Result<Vec<LeftoverItem>>;
