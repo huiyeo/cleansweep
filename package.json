@@ -1,7 +1,7 @@
 {
   "name": "cleansweep",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Open-source Windows uninstaller, leftover scanner, startup manager, and install tracker",
   "type": "module",
   "scripts": {
