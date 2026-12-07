@@ -34,3 +34,9 @@
 - **Design**: Added `Select All` / `Recommended Only` / `Deselect All` bulk controls and `All` / `Filesystem` / `Registry` category tabs (`role="tablist"`) to `LeftoverModal` while keeping total selected count & estimated bytes visible in the footer. Keyed reactive selection & category reset on a candidate signature (`id:selectedByDefault`) so updates to `items` sync cleanly without wiping user toggles on identical re-renders. Blocked backdrop click, header close button, cancel button, checkbox edits, and `Escape` dismissal while `cleaning` is active (with defense-in-depth functional state updates in `App.tsx`) and re-enabled dismissal once `report` renders.
 - **Files**: `src/components/LeftoverModal.tsx`, `src/App.tsx`, `src/styles/index.css`, `src/LeftoverModal.test.tsx`, `scripts/ralph/progress.txt`.
 - **Next**: All child tickets of `#2` (`#3`–`#8`) are now complete; next iteration should verify parent spec `#2` acceptance criteria and close `#2`.
+
+## 2026-12-07 — #2 Parent spec verification & closure
+- **Design**: Verified all 16 user stories, ADR-0001 two-layer Completion Gate requirements, and frontend/backend testing decisions across child tickets `#3`–`#8` with zero remaining TODOs or lint suppressions.
+- **Verification**: `npm run build` (pass), `npm test` (4 files / 20 tests pass), `cargo test -p cleansweep-core` (18 tests pass), and `cargo check --target x86_64-pc-windows-msvc -p cleansweep-core` (pass).
+- **Files**: `scripts/ralph/progress.txt`.
+- **Next**: All `ready-for-agent` open issues are now closed; sprint complete.
