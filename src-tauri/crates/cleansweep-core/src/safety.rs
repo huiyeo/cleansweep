@@ -379,6 +379,71 @@ fn split_args(input: &str) -> Vec<String> {
     args
 }
 
+fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| matches!(c, ' ' | '\t' | '\n' | '\x0b' | '"'))
+    {
+        return arg.to_string();
+    }
+
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..(backslashes * 2 + 1) {
+                    out.push('\\');
+                }
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                for _ in 0..backslashes {
+                    out.push('\\');
+                }
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// Formats an argument slice into a Windows command-line parameter string following
+/// Microsoft `CommandLineToArgvW` quoting rules.
+pub fn format_windows_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| quote_windows_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Formats an executable path and argument slice into a full Windows `CreateProcessW`
+/// command-line string.
+pub fn format_windows_command_line(exe: &str, args: &[String]) -> String {
+    let quoted_exe = quote_windows_arg(exe);
+    if args.is_empty() {
+        quoted_exe
+    } else {
+        format!("{quoted_exe} {}", format_windows_args(args))
+    }
+}
+
+/// Escapes a string for safe interpolation inside a PowerShell single-quoted literal.
+pub fn escape_powershell_single_quoted(value: &str) -> String {
+    value.replace('\'', "''")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +568,43 @@ mod tests {
         assert_eq!(
             expand_env_vars_with(r"100% done %UNKNOWN% %TEMP%", lookup),
             r"100% done %UNKNOWN% C:\Users\Alice\AppData\Local\Temp"
+        );
+    }
+
+    #[test]
+    fn formats_windows_command_line_and_args_with_quoting_rules() {
+        // Guards CreateProcessW / ShellExecuteExW argument fidelity for paths with spaces,
+        // embedded quotes, and trailing backslashes (Microsoft CommandLineToArgvW rules).
+        assert_eq!(
+            format_windows_command_line(
+                r"C:\Program Files\Acme App\unins000.exe",
+                &[
+                    "/VERYSILENT".into(),
+                    r"/DIR=C:\Program Files\Acme App\".into(),
+                    r#"quote"inside"#.into(),
+                    "".into(),
+                ],
+            ),
+            r#""C:\Program Files\Acme App\unins000.exe" /VERYSILENT "/DIR=C:\Program Files\Acme App\\" "quote\"inside" """#
+        );
+
+        assert_eq!(
+            format_windows_args(&["/X{1234}".into(), "/qn".into(), "/norestart".into()]),
+            "/X{1234} /qn /norestart"
+        );
+        assert_eq!(format_windows_args(&[]), "");
+    }
+
+    #[test]
+    fn escapes_powershell_single_quoted_strings() {
+        // Prevents PowerShell single-quoted string breakout when querying UWP packages.
+        assert_eq!(
+            escape_powershell_single_quoted("Contoso.App_1.0_x64__abc"),
+            "Contoso.App_1.0_x64__abc"
+        );
+        assert_eq!(
+            escape_powershell_single_quoted("O'Reilly.App'; Remove-Item C:\\"),
+            "O''Reilly.App''; Remove-Item C:\\"
         );
     }
 }
