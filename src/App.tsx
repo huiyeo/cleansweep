@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Moon, Sun, X, XCircle } from "lucide-react
 import type {
   ActiveTab,
   ActiveTrackingSession,
+  ActiveUninstallSession,
   AppFilter,
   CleanupReport,
   InstalledApp,
@@ -13,6 +14,7 @@ import type {
   ToastMessage,
   ToastSeverity,
   TrackedInstallation,
+  UninstallSessionUiState,
 } from "./types";
 import { backend, formatKb, type BackendApi } from "./api/backend";
 import { Sidebar } from "./components/Sidebar";
@@ -22,6 +24,42 @@ import { TrackerView } from "./components/TrackerView";
 import { LeftoverModal } from "./components/LeftoverModal";
 
 export const THEME_STORAGE_KEY = "cleansweep.theme";
+export const COMPLETION_GATE_POLL_INTERVAL_MS = 2000;
+
+function hydrateUninstallSession(
+  session: ActiveUninstallSession | null,
+  appList: InstalledApp[]
+): UninstallSessionUiState | null {
+  if (!session) return null;
+  const matchedApp = appList.find((a) => a.id === session.appId) ?? {
+    id: session.appId,
+    name: session.appName,
+    version: "",
+    publisher: "",
+    installDate: null,
+    installLocation: null,
+    uninstallString: null,
+    quietUninstallString: null,
+    registryKey: session.appId,
+    estimatedSizeKb: 0,
+    source: session.appId.startsWith("uwp::") ? "windows_store" : "registry64",
+    isSystemComponent: false,
+    isWindowsInstaller: false,
+    urlInfoAbout: null,
+    trackedInstallId: null,
+  };
+  return {
+    app: matchedApp,
+    quiet: session.quiet,
+    phase: session.phase,
+    message:
+      session.phase === "awaiting_completion_gate"
+        ? `卸载程序已退出，但 ${session.appName} 仍在已安装列表中，正在等待卸载完成确认`
+        : session.quiet
+        ? `正在运行 ${session.appName} 的静默卸载程序，您可以自由切换其他标签页`
+        : `正在运行 ${session.appName} 的标准卸载程序，请在弹出的卸载向导中完成操作`,
+  };
+}
 
 function resolveInitialTheme(): ThemeMode {
   if (typeof window === "undefined") return "light";
@@ -53,6 +91,8 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
   const [startupItems, setStartupItems] = useState<StartupItem[]>([]);
   const [activeSession, setActiveSession] = useState<ActiveTrackingSession | null>(null);
   const [trackedRecords, setTrackedRecords] = useState<TrackedInstallation[]>([]);
+  const [uninstallSession, setUninstallSession] = useState<UninstallSessionUiState | null>(null);
+  const [uninstallActionBusy, setUninstallActionBusy] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -114,18 +154,21 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
   const refreshAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [sum, appList, startups, session, tracked] = await Promise.all([
-        api.getSummary(),
-        api.listInstalledApps(),
-        api.listStartupItems(),
-        api.getActiveTrackingSession(),
-        api.listTrackedInstalls(),
-      ]);
+      const [sum, appList, startups, session, tracked, backendUninstallSession] =
+        await Promise.all([
+          api.getSummary(),
+          api.listInstalledApps(),
+          api.listStartupItems(),
+          api.getActiveTrackingSession(),
+          api.listTrackedInstalls(),
+          api.getActiveUninstallSession(),
+        ]);
       setSummary(sum);
       setApps(appList);
       setStartupItems(startups);
       setActiveSession(session);
       setTrackedRecords(tracked);
+      setUninstallSession((curr) => curr ?? hydrateUninstallSession(backendUninstallSession, appList));
     } catch (err) {
       notify(`加载数据失败: ${String(err)}`, "error");
     } finally {
@@ -133,21 +176,9 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
     }
   }, [api, notify]);
 
-  useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
-
-  const handleUninstall = async (app: InstalledApp, quiet: boolean) => {
-    try {
-      setLoading(true);
-      const res = await api.uninstallApp(app.id, quiet);
-      notify(
-        res.message,
-        res.success && res.completionGate === "confirmed_removed" ? "success" : "warning"
-      );
+  const openLeftoverScanForApp = useCallback(
+    async (app: InstalledApp) => {
       await refreshAll();
-
-      // Automatically trigger Uninstall Wizard leftover scan after uninstall
       const leftovers = await api.scanLeftovers(app);
       setLeftoverTarget({
         appName: app.name,
@@ -155,10 +186,118 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
         report: null,
         cleaning: false,
       });
+    },
+    [api, refreshAll]
+  );
+
+  useEffect(() => {
+    if (uninstallSession?.phase !== "awaiting_completion_gate") {
+      return;
+    }
+
+    const targetApp = uninstallSession.app;
+    let cancelled = false;
+    let inFlight = false;
+
+    const intervalId = window.setInterval(async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const stillInstalled = await api.checkAppInstalled(targetApp.id);
+        if (cancelled) return;
+        if (!stillInstalled) {
+          cancelled = true;
+          window.clearInterval(intervalId);
+          setUninstallSession(null);
+          notify(`已确认 ${targetApp.name} 卸载完成，正在扫描残留项`, "success");
+          await openLeftoverScanForApp(targetApp);
+        }
+      } catch {
+        // Keep polling on transient presence check errors; user can still confirm or cancel manually.
+      } finally {
+        inFlight = false;
+      }
+    }, COMPLETION_GATE_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [api, notify, openLeftoverScanForApp, uninstallSession?.app, uninstallSession?.phase]);
+
+  useEffect(() => {
+    refreshAll();
+  }, [refreshAll]);
+
+  const handleUninstall = async (app: InstalledApp, quiet: boolean) => {
+    if (uninstallSession) {
+      return;
+    }
+    if (!quiet && app.source !== "windows_store" && !app.uninstallString?.trim()) {
+      return;
+    }
+
+    setUninstallSession({
+      app,
+      quiet,
+      phase: "running_uninstaller",
+      message: quiet
+        ? `正在运行 ${app.name} 的静默卸载程序，您可以自由切换其他标签页`
+        : `正在运行 ${app.name} 的标准卸载程序，请在弹出的卸载向导中完成操作`,
+    });
+
+    try {
+      const res = await api.uninstallApp(app.id, quiet);
+      if (res.completionGate === "confirmed_removed") {
+        setUninstallSession(null);
+        notify(res.message, res.success ? "success" : "warning");
+        await openLeftoverScanForApp(app);
+      } else {
+        notify(res.message, "warning");
+        setUninstallSession({
+          app,
+          quiet,
+          phase: "awaiting_completion_gate",
+          message: res.message,
+        });
+      }
     } catch (err) {
+      setUninstallSession(null);
       notify(`卸载失败: ${String(err)}`, "error");
+    }
+  };
+
+  const handleConfirmUninstallComplete = async () => {
+    if (!uninstallSession || uninstallSession.phase !== "awaiting_completion_gate") {
+      return;
+    }
+    const targetApp = uninstallSession.app;
+    setUninstallActionBusy(true);
+    try {
+      await api.completeUninstallSession();
+      setUninstallSession(null);
+      await openLeftoverScanForApp(targetApp);
+    } catch (err) {
+      notify(`确认卸载完成失败: ${String(err)}`, "error");
     } finally {
-      setLoading(false);
+      setUninstallActionBusy(false);
+    }
+  };
+
+  const handleCancelUninstallSession = async () => {
+    if (!uninstallSession) {
+      return;
+    }
+    const appName = uninstallSession.app.name;
+    setUninstallActionBusy(true);
+    try {
+      await api.cancelUninstallSession();
+      setUninstallSession(null);
+      notify(`已取消 ${appName} 的卸载等待会话`, "warning");
+    } catch (err) {
+      notify(`取消卸载会话失败: ${String(err)}`, "error");
+    } finally {
+      setUninstallActionBusy(false);
     }
   };
 
@@ -330,8 +469,12 @@ export const App: React.FC<AppProps> = ({ api = backend }) => {
             apps={apps}
             filter={appFilter}
             loading={loading}
+            uninstallSession={uninstallSession}
+            uninstallActionBusy={uninstallActionBusy}
             onRefresh={refreshAll}
             onUninstall={handleUninstall}
+            onConfirmUninstallComplete={handleConfirmUninstallComplete}
+            onCancelUninstallSession={handleCancelUninstallSession}
             onForceRemove={handleForceRemove}
             onScanLeftovers={handleScanLeftovers}
             onOpenPath={handleOpenPath}

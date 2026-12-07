@@ -955,3 +955,115 @@ select:focus-visible {
   align-items: center;
   gap: 8px;
 }
+
+/* Inline Uninstall Session Banner */
+.uninstall-session-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 18px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.uninstall-session-banner.is-waiting {
+  background: var(--warning-soft);
+  border-bottom-color: var(--warning-border);
+}
+
+.uninstall-session-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.uninstall-session-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.uninstall-session-banner.is-waiting .uninstall-session-icon {
+  color: var(--warning);
+}
+
+.uninstall-session-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.uninstall-session-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.uninstall-session-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.uninstall-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Inspector Notices */
+.inspector-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.45;
+  border: 1px solid var(--border-subtle);
+}
+
+.inspector-notice svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.inspector-notice-info {
+  background: var(--accent-soft);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.inspector-notice-info svg {
+  color: var(--accent);
+}
+
+.inspector-notice-warning {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--text-primary);
+}
+
+.inspector-notice-warning svg {
+  color: var(--warning);
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
