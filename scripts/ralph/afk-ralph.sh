@@ -249,9 +249,13 @@ for ((i = 1; i <= MAX_ITERATIONS; i++)); do
     if [[ -n "$START_COMMIT" ]]; then
       COMMIT_COUNT="$(git rev-list --count "${START_COMMIT}..HEAD" 2>/dev/null || echo 0)"
       echo "Commits created since $START_COMMIT: $COMMIT_COUNT"
-      echo "Next: delete progress.txt, then run /code-review $START_COMMIT -> /pr -> /retro"
+      if (( USE_WORKTREE )); then
+        echo "Next: cd $WORKTREE_DIR, delete scripts/ralph/progress.txt, then run /code-review $START_COMMIT (branch: $WORKTREE_BRANCH) -> /pr -> /retro"
+      else
+        echo "Next: delete scripts/ralph/progress.txt, then run /code-review $START_COMMIT -> /pr -> /retro"
+      fi
     else
-      echo "Next: delete progress.txt, then run /code-review -> /pr -> /retro"
+      echo "Next: delete scripts/ralph/progress.txt, then run /code-review -> /pr -> /retro"
     fi
     exit 0
   fi
@@ -261,6 +265,7 @@ echo ""
 echo "=== Reached max iterations ($MAX_ITERATIONS) without <promise>COMPLETE</promise> ==="
 if (( USE_WORKTREE )); then
   echo "Worktree preserved at: $WORKTREE_DIR (branch: $WORKTREE_BRANCH)"
+  echo "Review inside worktree: cd $WORKTREE_DIR"
 fi
 if [[ -n "$START_COMMIT" ]]; then
   COMMIT_COUNT="$(git rev-list --count "${START_COMMIT}..HEAD" 2>/dev/null || echo 0)"

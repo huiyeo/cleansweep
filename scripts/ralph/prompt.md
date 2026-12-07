@@ -51,7 +51,7 @@
 
 - 以“一个失败测试 → 最小实现变绿 → 必要重构”的垂直切片推进。
 - 测试挂在 **public seam** 上验证外部可观察行为，不耦合内部私有实现，不写重言式断言。
-- **记录测试意图**：在测试名称或简短注释中说明*为什么这个测试重要*，防止后续 fresh-context 迭代误删关键护栏测试。
+- **用测试名自解释意图**：用清晰、具体的测试名称表达*为什么这个测试重要*，不写复述实现或测试标题的注释（严格遵循 `docs/agents/coding-standards.md`）。
 - **禁止敷衍与占位实现**：不写 `TODO` 桩、假返回或跳过失败测试；与当前改动冲突的既有测试必须同步修绿。
 
 ## 6. 硬性 Backpressure 反馈门禁
@@ -66,9 +66,14 @@
    ```bash
    npm test
    ```
-3. **Rust 核心测试**：
+3. **Rust 核心测试与静态检查**：
    ```bash
    (cd src-tauri && cargo test -p cleansweep-core)
+   (cd src-tauri && cargo clippy -p cleansweep-core --all-targets -- -D warnings)
+   ```
+   若本轮修改了 `src-tauri/crates/cleansweep-core/src/platform/windows.rs`，额外在本地执行 Windows 目标交叉类型检查：
+   ```bash
+   (cd src-tauri && cargo check -p cleansweep-core --target x86_64-pc-windows-gnu)
    ```
 
 **硬性规则**：

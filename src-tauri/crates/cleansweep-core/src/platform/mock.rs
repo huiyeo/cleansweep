@@ -207,7 +207,7 @@ impl SystemBackend for MockBackend {
         registry_keys.insert(r"HKLM\SOFTWARE\7-Zip".into());
 
         // On even snapshots (post-install), inject simulated newly installed files & registry keys
-        if *counter % 2 == 0 {
+        if (*counter).is_multiple_of(2) {
             fs_entries.insert(r"C:\Program Files\TrackedDemoApp".into(), 0);
             fs_entries.insert(r"C:\Program Files\TrackedDemoApp\demo.exe".into(), 24_576_000);
             fs_entries.insert(r"C:\Program Files\TrackedDemoApp\core.dll".into(), 8_192_000);

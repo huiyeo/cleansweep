@@ -8,11 +8,30 @@ on:
     branches: [main]
 
 jobs:
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run frontend typecheck & build
+        run: npm run build
+      - name: Run frontend unit tests
+        run: npm test
+
   test-core:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run cleansweep-core clippy
+        working-directory: src-tauri
+        run: cargo clippy -p cleansweep-core --all-targets -- -D warnings
       - name: Run cleansweep-core tests
         working-directory: src-tauri
         run: cargo test -p cleansweep-core
@@ -31,6 +50,9 @@ jobs:
 
       - name: Run frontend typecheck & build
         run: npm run build
+
+      - name: Run frontend unit tests
+        run: npm test
 
       - name: Run Windows Rust core tests
         working-directory: src-tauri
